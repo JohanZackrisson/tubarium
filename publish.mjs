@@ -3,35 +3,89 @@
 //   npm run publish            the current version if Mozilla doesn't have it yet, else the next small one
 //   npm run publish minor      next feature version; major, or a number like 0.17.0, works too
 //
-// The API keys come from the file .secret (see the README), or from WEB_EXT_API_KEY and WEB_EXT_API_SECRET.
-import { spawnSync } from 'node:child_process';
+// The API keys come from the Mac's Keychain. The first time, it asks for them and saves them there. If WEB_EXT_API_KEY
+// and WEB_EXT_API_SECRET are set, it uses those instead. The keys are never in a file or on a command line.
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline/promises';
-import { parseEnv } from 'node:util';
+import { createInterface } from 'node:readline';
+import { Writable } from 'node:stream';
 import { currentVersion, nextVersion } from './version.mjs';
 
 const root = import.meta.dirname;
-// AMO_BASE_URL is for testing against a stand-in.
+// AMO_BASE_URL is for testing against a stand-in, which gets a Keychain entry of its own.
 const API = process.env.AMO_BASE_URL ?? 'https://addons.mozilla.org/api/v5/';
+const KEYCHAIN = ['-a', 'web-ext', '-s', `Tubarium: ${new URL(API).host}`];
 const KEY_PAGE = 'https://addons.mozilla.org/developers/addon/api/key/';
 const HUB = 'https://addons.mozilla.org/developers/addons';
 const ADDON_ID = JSON.parse(readFileSync(join(root, 'static/manifest.json'), 'utf8')).browser_specific_settings.gecko.id;
 
-/** The keys, from the environment or from .secret, which git ignores. */
-function readKeys() {
-  let from = process.env;
-  if (!from.WEB_EXT_API_KEY || !from.WEB_EXT_API_SECRET) {
-    const file = join(root, '.secret');
-    from = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {};
-  }
-  const { WEB_EXT_API_KEY: key, WEB_EXT_API_SECRET: secret } = from;
-  if (key && secret) return { key, secret };
-  throw new Error(`Mozilla's API keys are missing. Create them at ${KEY_PAGE} and put them in the file .secret in this folder, as two lines:
-  WEB_EXT_API_KEY=<the JWT issuer>
-  WEB_EXT_API_SECRET=<the JWT secret>`);
+// ---------- Questions ----------
+
+let hidden = false;
+const screen = new Writable({ write: (chunk, _, done) => { if (!hidden) process.stdout.write(chunk); done(); } });
+const input = createInterface({ input: process.stdin, output: screen, terminal: !!process.stdin.isTTY });
+input.on('SIGINT', () => { console.log('\n\nStopped. Nothing was uploaded.'); process.exit(130); });
+const lines = input[Symbol.asyncIterator]();
+
+async function ask(question, secret = false) {
+  process.stdout.write(question);
+  hidden = secret;
+  const { value, done } = await lines.next();
+  hidden = false;
+  if (secret) console.log();
+  if (done) throw new Error('No answer was given.');
+  return value.trim();
 }
+
+// ---------- Keys ----------
+
+function savedKeys() {
+  if (process.platform !== 'darwin') return;
+  try {
+    const saved = execFileSync('security', ['find-generic-password', ...KEYCHAIN, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const [key, secret] = saved.trim().split(' ');
+    return key && secret ? { key, secret } : undefined;
+  } catch {
+    return undefined; // Not saved yet, or you didn't allow it.
+  }
+}
+
+function saveKeys({ key, secret }) {
+  if (process.platform !== 'darwin') return;
+  // Through stdin, because other programs can see a command's arguments.
+  const command = ['add-generic-password', '-U', ...KEYCHAIN, '-w', `${key} ${secret}`].map((a) => `"${a}"`).join(' ');
+  spawnSync('security', ['-i'], { input: `${command}\n`, stdio: ['pipe', 'ignore', 'ignore'] });
+  const saved = savedKeys();
+  console.log(saved?.key === key && saved.secret === secret ? 'Saved the keys in your Keychain.\n' : "Couldn't save the keys in your Keychain, so you'll be asked again next time.\n");
+}
+
+/** Keys that Mozilla accepts, and the versions it has. */
+async function signIn() {
+  const { WEB_EXT_API_KEY, WEB_EXT_API_SECRET } = process.env;
+  if (WEB_EXT_API_KEY && WEB_EXT_API_SECRET) {
+    const keys = { key: WEB_EXT_API_KEY, secret: WEB_EXT_API_SECRET };
+    const versions = await mozillaVersions(keys);
+    if (!versions) throw new Error('Mozilla refused the keys in WEB_EXT_API_KEY and WEB_EXT_API_SECRET.');
+    return { keys, versions };
+  }
+  const saved = savedKeys();
+  if (saved) {
+    const versions = await mozillaVersions(saved);
+    if (versions) return { keys: saved, versions };
+    console.log('Mozilla no longer accepts the keys in your Keychain.');
+  }
+  console.log(`Mozilla's API keys are needed. Get them at ${KEY_PAGE}\nNothing shows while you paste.`);
+  const keys = { key: await ask('JWT issuer: ', true), secret: await ask('JWT secret: ', true) };
+  if (!/^[\w:.-]+$/.test(keys.key) || !/^[\w.-]+$/.test(keys.secret)) throw new Error("Those don't look like Mozilla's API keys.");
+  const versions = await mozillaVersions(keys);
+  if (!versions) throw new Error('Mozilla refused those keys.');
+  saveKeys(keys);
+  return { keys, versions };
+}
+
+// ---------- Mozilla ----------
 
 function token({ key, secret }) {
   const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -40,7 +94,7 @@ function token({ key, secret }) {
   return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`;
 }
 
-/** Every version Mozilla has of Tubarium. */
+/** Every version Mozilla has of Tubarium, or nothing if it refuses the keys. */
 async function mozillaVersions(keys) {
   const found = [];
   let url = new URL(`addons/addon/${encodeURIComponent(ADDON_ID)}/versions/?filter=all_with_unlisted&page_size=50`, API).href;
@@ -52,7 +106,7 @@ async function mozillaVersions(keys) {
     } catch (e) {
       throw new Error(`Couldn't reach Mozilla's site (${e.cause?.code ?? e.message}).`);
     }
-    if (res.status === 401) throw new Error(`Mozilla refused the API keys. Check .secret, or create new ones at ${KEY_PAGE}`);
+    if (res.status === 401) return undefined;
     if (res.status === 403) throw new Error(`These keys belong to a Mozilla account that doesn't own Tubarium (${ADDON_ID}).`);
     if (res.status === 404) throw new Error(`Mozilla doesn't have Tubarium (${ADDON_ID}) yet. Submit the first version at ${HUB}, using the files from npm run release.`);
     if (!res.ok) throw new Error(`Mozilla's site answered ${res.status}. Try again later.`);
@@ -63,6 +117,8 @@ async function mozillaVersions(keys) {
   return found;
 }
 
+// ---------- Publish ----------
+
 async function publish() {
   const wants = process.argv.slice(2);
   if (wants.length > 1) throw new Error(`Expected one version, got: ${wants.join(' ')}`);
@@ -71,18 +127,15 @@ async function publish() {
 
   const current = currentVersion();
   if (wants[0]) nextVersion(current, wants[0]); // Complain about a typo before anything else.
-  const keys = readKeys();
-  const versions = await mozillaVersions(keys);
+  const { keys, versions } = await signIn();
   const version = nextVersion(current, wants[0] ?? (versions.includes(current) ? 'patch' : current));
   if (versions.includes(version)) throw new Error(`Mozilla already has ${version}, and takes each version only once.`);
 
   const built = spawnSync(process.execPath, ['release.mjs', version, '--for-publish'], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] });
   if (built.status !== 0) throw new Error('The new version could not be built; see above.');
 
-  const input = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await input.question(`\nUpload Tubarium ${version} to Mozilla, for everyone to install? [y/N] `);
-  input.close();
-  if (!/^y(es)?$/i.test(answer.trim())) {
+  const answer = await ask(`\nUpload Tubarium ${version} to Mozilla, for everyone to install? [y/N] `);
+  if (!/^y(es)?$/i.test(answer)) {
     console.log(`\nNot uploaded. The files are in release/${version}/, and npm run publish will offer ${version} again.`);
     return;
   }
@@ -111,4 +164,6 @@ try {
 } catch (e) {
   console.error(`\nStopped: ${e.message}`);
   process.exitCode = 1;
+} finally {
+  input.close();
 }

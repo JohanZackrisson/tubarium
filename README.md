@@ -144,13 +144,10 @@ public page on Mozilla's site. Mozilla then reviews it, and Firefox updates ever
 
 - **Version:** Mozilla takes each version number once. If the current one isn't on Mozilla's site yet, it publishes that one; otherwise it
   goes from 0.15.2 to 0.15.3. `npm run publish minor` goes to 0.16.0, `npm run publish major` to 1.0.0, and `npm run publish 0.17.0` to exactly that.
-- **Keys:** it reads your API keys, from https://addons.mozilla.org/developers/addon/api/key/, in a file called `.secret` in this folder.
-  Git ignores that file, and it's never part of the zips. Keep it that way: this repository is public, and anyone with the keys can
-  publish as you. It has two lines:
-  ```
-  WEB_EXT_API_KEY=<the JWT issuer>
-  WEB_EXT_API_SECRET=<the JWT secret>
-  ```
+- **Keys:** the first time, it asks for your two API keys from https://addons.mozilla.org/developers/addon/api/key/ and saves them in the
+  Mac's Keychain, as "Tubarium: addons.mozilla.org". If Mozilla stops accepting them, it asks again. Never put them in a file here: this
+  repository is public, and anyone with the keys can publish as you. On other systems, set `WEB_EXT_API_KEY` (the JWT issuer) and
+  `WEB_EXT_API_SECRET`.
 - **The very first version** has to be submitted on Mozilla's site, because it needs the page's texts, category and license.
 - It doesn't commit or push. It prints the command that does.
 
