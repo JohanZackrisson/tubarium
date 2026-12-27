@@ -97,10 +97,9 @@ to that ID, so a new ID starts with empty data. To move over, save a backup in t
 
 ## Install a signed copy
 Firefox only keeps an extension after a restart if Mozilla has signed it. Each version has to be signed once:
-1. Raise the version in `static/manifest.json` and `package.json` (Mozilla refuses a version it has already seen), then run `npm run build` and `npm run package`.
-2. Upload the zip from `artifacts/` at https://addons.mozilla.org/developers/, choosing **On your own** for distribution. Say yes to
-   the source code question and upload a zip of this folder without `node_modules/`, `dist/` and `artifacts/`.
-3. Download the signed file, then in `about:addons` click the cog and choose **Install Add-on From File…**.
+1. Run `npm run release` (see below) and upload the new version at https://addons.mozilla.org/developers/.
+2. If you chose **On your own** for distribution: download the signed file, then in `about:addons` click the cog and choose
+   **Install Add-on From File…**.
 
 Don't remove a temporary copy with the same ID first: installing over it keeps its data, removing it deletes it.
 
@@ -134,14 +133,26 @@ npm run dev        # rebuild on every change; the loaded extension reloads itsel
 npm test
 npm run typecheck
 npm run lint       # web-ext lint
-npm run package    # -> artifacts/*.zip
+npm run release    # everything Mozilla needs, in release/<version>/
 ```
+
+## Publish a new version
+Run `npm run release`. It raises the version (Mozilla refuses one it has already seen), runs the type check, the tests and
+Mozilla's checker, and puts these in `release/<version>/`:
+- `tubarium-<version>-upload.zip`: the add-on.
+- `tubarium-<version>-source.zip`: for the source code question, which you answer with Yes.
+- `tubarium-icon-32.png`, `-64.png` and `-128.png`: the icon, for the add-on's page.
+
+It then opens that folder and Mozilla's site. It doesn't upload, commit or push. If a check fails, nothing in this folder changes.
+
+`npm run release` takes 0.15.2 to 0.15.3, `npm run release minor` to 0.16.0, and `npm run release major` to 1.0.0.
+`npm run release 0.15.2` uses exactly that version, for example to make the same files again.
 
 ## Build the exact files Mozilla receives
 For add-on reviewers. The JavaScript in the submitted add-on is bundled, but not minified, by esbuild from the TypeScript in `src/`.
 There is no other generated code, and no third-party library ends up in the add-on.
 
-- Built on Linux x64 with Node 22 and npm 10. Node 24 gives the same output. All tools are open source, and their versions are fixed in `package-lock.json`.
+- Needs Node 22 or newer. The output is the same on macOS and Linux. All tools are open source, and their versions are fixed in `package-lock.json`.
 - Run `npm ci`, then `npm run build`. The result is in `dist/`, which matches the contents of the submitted zip.
 
 ## License
