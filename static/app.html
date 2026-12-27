@@ -3,20 +3,20 @@
 <head>
   <meta charset="utf-8">
   <title>Tubarium</title>
-  <link rel="icon" href="icons/icon.svg">
+  <link rel="icon" href="icons/origami.svg">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
   <header>
-    <h1>Tubarium <span id="version" class="version"></span></h1>
+    <h1><img src="icons/origami.svg" alt="" width="28" height="28">Tubarium <span id="version" class="version"></span></h1>
     <nav>
       <a href="#history" data-view="history">History</a>
       <a href="#channels" data-view="channels">Channels</a>
       <a href="#discover" data-view="discover">Discover</a>
+      <a href="#settings" data-view="settings">Settings</a>
     </nav>
     <input id="search" type="search" placeholder="Search your history" autocomplete="off">
     <label class="toggle"><input id="hideShorts" type="checkbox"> Hide Shorts</label>
-    <label class="toggle" title="Open clips on Nebula when they're there, otherwise on YouTube"><input id="preferNebula" type="checkbox"> Prefer Nebula</label>
     <div class="actions">
       <button id="grant" hidden>Allow access to youtube.com</button>
       <button id="grantNebula" hidden>Allow access to Nebula</button>

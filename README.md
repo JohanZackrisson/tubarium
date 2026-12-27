@@ -39,7 +39,7 @@ A clean, personal view of your YouTube watch history.
     then recent ones and channels you rated highly; at most two per channel, none from channels rated 1–2). Liked videos also
     count extra, and a channel whose videos you like ranks higher in both tabs. It reads what YouTube suggests next to each, and
     ranks what comes up next to several of them. **Only channels new to you** hides channels you follow or have watched.
-- **Nebula**: channels and clips that are also on Nebula get a **Nebula** badge. With **Prefer Nebula** ticked (the default),
+- **Nebula**: channels and clips that are also on Nebula get a **Nebula** badge. With **Prefer Nebula** ticked in **Settings** (the default),
   clicking such a clip opens it on Nebula, and **Watch on YouTube** next to it opens the YouTube version. Everything else opens on YouTube.
   - Nebula doesn't say which YouTube video a clip corresponds to. Channels are matched by name, and clips by title, length and date,
     so a clip whose title was completely changed is missed and opens on YouTube. Point at the badge to see the clip's title on Nebula.
@@ -51,6 +51,11 @@ A clean, personal view of your YouTube watch history.
     You need to be signed in to nebula.tv in this Firefox. It uses that sign-in in a background nebula.tv tab, and never stores it.
     A clip that's on both sites is one entry. One with no YouTube version found opens on Nebula.
   - The channel and clip lists come from Nebula's public data, read without signing in. If you see **Allow access to Nebula**, click it once.
+- **Settings**: **Prefer Nebula**, and backups.
+  - **Save backup to file** writes everything the extension has stored (history, ratings, tags, marked clips, settings and the
+    lists it has read) to `tubarium-backup-<date>.json` in your downloads. The file lists what you've watched, so keep it private.
+  - **Restore from file…** checks the file, shows what's in it next to what you have now, and replaces your data once you confirm.
+    It doesn't merge the two. **Undo** in the status line puts back what you had, until you leave or reload the page or the line changes.
 - **Loading indicator**: while the extension reads anything from YouTube or Nebula, a red bar moves under the header and a label in the
   bottom-right corner says what it's reading. That includes work it starts by itself, and it shows on every page of the extension.
 - **Back and forward** return you to where you were: each page remembers its search, tag filter,
@@ -84,10 +89,30 @@ and the loaded extension reloads itself within a second and reopens the Tubarium
 Load it once in `about:debugging` while `npm run dev` is running. A plain `npm run build` turns the self-reload off again.
 YouTube tabs keep the old content script until you reload them.
 
-Temporary add-ons are removed when Firefox quits, so you load it again after a restart.
+Temporary add-ons are removed when Firefox quits, so you load it again after a restart. That can also erase what it has stored:
+save a backup under **Settings** first, and restore it there afterwards.
 
-The add-on ID is still `better-youtube@local`, from the extension's old name. Keep it: Firefox ties your saved history,
-ratings and tags to that ID, so changing it would start you over with empty data.
+The add-on ID is `tubarium@local` (`better-youtube@local` before v0.15.1). Firefox ties your saved history, ratings and tags
+to that ID, so a new ID starts with empty data. To move over, save a backup in the old version and restore it in the new one.
+
+## Install a signed copy
+Firefox only keeps an extension after a restart if Mozilla has signed it. Each version has to be signed once:
+1. Raise the version in `static/manifest.json` and `package.json` (Mozilla refuses a version it has already seen), then run `npm run build` and `npm run package`.
+2. Upload the zip from `artifacts/` at https://addons.mozilla.org/developers/, choosing **On your own** for distribution. Say yes to
+   the source code question and upload a zip of this folder without `node_modules/`, `dist/` and `artifacts/`.
+3. Download the signed file, then in `about:addons` click the cog and choose **Install Add-on From File…**.
+
+Don't remove a temporary copy with the same ID first: installing over it keeps its data, removing it deletes it.
+
+## Privacy
+Tubarium has no server and no analytics: your history, ratings and tags stay in this Firefox. It does send requests to YouTube and
+Nebula, so its manifest declares two kinds of data to Firefox, which shows them when you install it:
+- **Browsing activity**: to find suggestions, it sends YouTube the IDs of videos you liked or finished, and it asks YouTube and
+  Nebula for the uploads of channels you follow or watch.
+- **Authentication information**: it reads your history with the sign-in you already have on each site. YouTube's sign-in goes only
+  to YouTube, and Nebula's only to Nebula. Neither is stored.
+
+It doesn't run in private windows, so nothing watched there is recorded.
 
 ## If sync fails
 The status line under the buttons says why. For more detail, in `about:debugging` click **Inspect**
@@ -111,3 +136,13 @@ npm run typecheck
 npm run lint       # web-ext lint
 npm run package    # -> artifacts/*.zip
 ```
+
+## Build the exact files Mozilla receives
+For add-on reviewers. The JavaScript in the submitted add-on is bundled, but not minified, by esbuild from the TypeScript in `src/`.
+There is no other generated code, and no third-party library ends up in the add-on.
+
+- Built on Linux x64 with Node 22 and npm 10. Node 24 gives the same output. All tools are open source, and their versions are fixed in `package-lock.json`.
+- Run `npm ci`, then `npm run build`. The result is in `dist/`, which matches the contents of the submitted zip.
+
+## License
+[MIT](LICENSE)

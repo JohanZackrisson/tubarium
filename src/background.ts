@@ -4,7 +4,7 @@ import type { HistoryItem } from './parse.ts';
 import { busyTasks, clearBusy, setBusy } from './busy.ts';
 import { setupDevReload } from './devreload.ts';
 import { applyNebulaHistory, fetchNebulaHistory, NEBULA_ORIGINS, nebulaPlay, nebulaProgressVideo, rematchSoon, syncNebula } from './nebulasync.ts';
-import { loadAll, mergeBatch, recordProgress, recordWatch, saveFeed, saveLikes, saveSubscriptions } from './storage.ts';
+import { loadAll, mergeBatch, recordProgress, recordWatch, replaceAll, saveFeed, saveLikes, saveSubscriptions } from './storage.ts';
 
 const APP_URL = browser.runtime.getURL('app.html');
 void setupDevReload();
@@ -48,6 +48,12 @@ browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     const order = [...syncOrder];
     const p = (writeChain = writeChain.then(() => mergeBatch(msg.items, order)));
     return p; // resolves to the number of new videos
+  }
+  if (msg.type === 'restore') {
+    // In turn with the other writes, so none of them puts back what it read before the restore.
+    const p = writeChain.then(() => replaceAll(msg.data));
+    writeChain = p.catch(logError);
+    return p; // resolves to what was stored before
   }
   if (msg.type === 'saveSubs') return (writeChain = writeChain.then(() => saveSubscriptions(msg.channels)));
   if (msg.type === 'saveFeed') return (writeChain = writeChain.then(() => saveFeed(msg.items)));

@@ -100,6 +100,15 @@ export async function saveSubscriptions(channels: ChannelItem[]): Promise<void> 
   await browser.storage.local.set({ subscriptions: { fetchedAt: Date.now(), channels } satisfies Subscriptions });
 }
 
+/** Replaces everything stored with `data`. Returns what was there before. */
+export async function replaceAll(data: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const before = await browser.storage.local.get(null);
+  // Write first: if that fails, for example because the disk is full, nothing is lost.
+  await browser.storage.local.set(data);
+  await browser.storage.local.remove(Object.keys(before).filter((k) => !Object.hasOwn(data, k)));
+  return before;
+}
+
 const MAX_FEED_ITEMS = 1000;
 
 /** Adds the latest feed to the stored one, keeping when each upload was first seen. */

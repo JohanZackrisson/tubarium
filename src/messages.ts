@@ -78,6 +78,7 @@ export interface BusyTask {
 export type Message =
   | { type: 'busy'; tasks: BusyTask[] }
   | { type: 'getBusy' }
+  | { type: 'restore'; data: Record<string, unknown> }
   | { type: 'saveSubs'; channels: ChannelItem[] }
   | { type: 'saveFeed'; items: HistoryItem[] }
   | { type: 'fetchChannel'; channelId: string; continuation?: string; pages: number }

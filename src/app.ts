@@ -1,3 +1,4 @@
+import { backupFileName, describeData, makeBackup, parseBackup, type Backup, type Stored } from './backup.ts';
 import { BUSY_STALE_MS } from './busy.ts';
 import type { BusyTask, ChannelUploads, Likes, Message, StoredRelated, StoredVideo, SubsFeed, Subscriptions, SyncProgress } from './messages.ts';
 import { channelTastes, missedHits, parseViews, pickSeeds, rankRelated, type Upload } from './recommend.ts';
@@ -21,7 +22,8 @@ const fullBtn = $<HTMLButtonElement>('full');
 const grantBtn = $<HTMLButtonElement>('grant');
 const search = $<HTMLInputElement>('search');
 const hideShorts = $<HTMLInputElement>('hideShorts');
-const preferNebula = $<HTMLInputElement>('preferNebula');
+/** Shown on the Settings page, and kept here because every page needs to know if it's ticked. */
+const preferNebula = el('input', { type: 'checkbox', id: 'preferNebula' });
 const grantNebulaBtn = $<HTMLButtonElement>('grantNebula');
 const status = $('status');
 const main = $('main');
@@ -300,12 +302,13 @@ function watchedText(v: Video): string | undefined {
 
 // ---------- views ----------
 
-type Route = { view: 'history' } | { view: 'channels' } | { view: 'discover' } | { view: 'channel'; key: string };
+type Route = { view: 'history' } | { view: 'channels' } | { view: 'discover' } | { view: 'settings' } | { view: 'channel'; key: string };
 
 function route(): Route {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === 'channels') return { view: 'channels' };
   if (h === 'discover') return { view: 'discover' };
+  if (h === 'settings') return { view: 'settings' };
   if (h.startsWith('channel=')) return { view: 'channel', key: h.slice('channel='.length) };
   return { view: 'history' };
 }
@@ -315,6 +318,7 @@ async function render(): Promise<void> {
   const r = route();
   const navView = r.view === 'channel' ? 'channels' : r.view;
   for (const a of document.querySelectorAll<HTMLAnchorElement>('nav a')) a.classList.toggle('active', a.dataset.view === navView);
+  document.body.classList.toggle('on-settings', r.view === 'settings');
   search.placeholder = r.view === 'channels' ? 'Search your channels' : r.view === 'channel' ? 'Search this channel' : r.view === 'discover' ? 'Search these suggestions' : 'Search your history';
   const data = await loadAll();
   const extra = await browser.storage.local.get(['nebulaMatches', 'likes', 'markedWatched', 'notInterested', 'channelRatings', 'channelSort', 'channelOnlyNew']);
@@ -326,7 +330,8 @@ async function render(): Promise<void> {
   channelSort = (extra.channelSort as ChannelSort | undefined) ?? 'new';
   onlyNew = !!extra.channelOnlyNew;
   idByName = new Map(Object.values(data.videos).filter((v) => v.channelId && v.channelName).map((v) => [v.channelName!, v.channelId!]));
-  if (r.view === 'channels') await renderChannels(data.videos, data.order);
+  if (r.view === 'settings') await renderSettings();
+  else if (r.view === 'channels') await renderChannels(data.videos, data.order);
   else if (r.view === 'channel') await renderChannel(r.key, data.videos, data.order);
   else if (r.view === 'discover') await renderDiscover(data.videos, data.order);
   else renderHistory(data.videos, data.order);
@@ -1099,6 +1104,107 @@ async function renderDiscover(videos: Record<string, StoredVideo>, order: string
   main.replaceChildren(head, ...body);
 }
 
+// ---------- settings ----------
+
+/** A backup you've picked, waiting for your OK to replace what's stored. */
+let pendingRestore: Backup | undefined;
+
+const backupPicker = el('input', { type: 'file', accept: '.json,application/json' });
+backupPicker.addEventListener('change', async () => {
+  const file = backupPicker.files?.[0];
+  // So picking the same file again counts as a change.
+  backupPicker.value = '';
+  if (!file) return;
+  pendingRestore = undefined;
+  status.textContent = '';
+  try {
+    pendingRestore = parseBackup(await file.text());
+  } catch (e) {
+    status.textContent = `Nothing was restored from ${file.name}. ${e instanceof Error ? e.message : String(e)}`;
+  }
+  await render();
+});
+
+async function saveBackup(): Promise<void> {
+  const now = Date.now();
+  const backup = makeBackup(await browser.storage.local.get(null), browser.runtime.getManifest().version, now);
+  const json = JSON.stringify(backup);
+  try {
+    // Find out now, not on the day you need it.
+    parseBackup(json);
+  } catch (e) {
+    status.textContent = `No backup was saved, because it couldn’t be restored later. ${e instanceof Error ? e.message : String(e)}`;
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const name = backupFileName(now);
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  status.textContent = `Firefox is saving ${name}: ${describeData(backup.data)}.`;
+}
+
+/** Replaces everything stored, then offers to put back what was there. */
+async function restore(data: Stored, done: string, undoable: boolean): Promise<void> {
+  pendingRestore = undefined;
+  let before: Stored;
+  try {
+    before = (await browser.runtime.sendMessage({ type: 'restore', data } satisfies Message)) as Stored;
+  } catch (e) {
+    status.textContent = `The restore failed: ${e instanceof Error ? e.message : String(e)}`;
+    await render();
+    return;
+  }
+  await loadSettings();
+  await render();
+  void checkNebula();
+  if (!undoable) {
+    status.textContent = done;
+    return;
+  }
+  const undo = el('a', { href: '#', textContent: 'Undo' });
+  undo.addEventListener('click', (e) => {
+    e.preventDefault();
+    void restore(before, 'Your data is back to how it was before the restore.', false);
+  });
+  status.replaceChildren(`${done} `, undo);
+}
+
+async function renderSettings(): Promise<void> {
+  const button = (textContent: string, className: string, onClick: () => void) => {
+    const b = el('button', { textContent, className });
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const backup: Node[] = [
+    el('p', { className: 'hint', textContent: 'A backup holds everything Tubarium has saved: your history, ratings, tags, marked clips and settings. Keep the file private, since it lists what you’ve watched.' }),
+  ];
+  const picked = pendingRestore;
+  if (picked) {
+    const when = new Date(picked.savedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const current = await browser.storage.local.get(null);
+    backup.push(el('div', { className: 'confirm' },
+      el('p', {}, el('strong', { textContent: 'Replace what Tubarium has now with this backup?' })),
+      el('p', { textContent: `Backup from ${when}: ${describeData(picked.data)}.` }),
+      el('p', { textContent: `Now: ${describeData(current)}.` }),
+      el('div', { className: 'row' },
+        button('Replace with backup', '', () => void restore(picked.data, `Restored the backup from ${when}. Press Sync to add what you’ve watched since.`, true)),
+        button('Cancel', 'secondary', () => {
+          pendingRestore = undefined;
+          void render();
+        }))));
+  } else {
+    backup.push(el('div', { className: 'row' },
+      button('Save backup to file', '', () => void saveBackup()),
+      button('Restore from file…', 'secondary', () => backupPicker.click())));
+  }
+  main.replaceChildren(
+    el('section', { className: 'setting' },
+      el('h2', { textContent: 'Watching' }),
+      el('label', {}, preferNebula, ' Prefer Nebula'),
+      el('p', { className: 'hint', textContent: 'Open clips on Nebula when they’re there, otherwise on YouTube.' })),
+    el('section', { className: 'setting' }, el('h2', { textContent: 'Backup' }), ...backup));
+}
+
 // ---------- updates that arrive on their own ----------
 
 // Sync progress and channel loads redraw the page. While you're typing in a box
@@ -1258,6 +1364,11 @@ preferNebula.addEventListener('change', () => {
 function saveSettings(): void {
   void browser.storage.local.set({ settings: { hideShorts: hideShorts.checked, preferNebula: preferNebula.checked } });
 }
+async function loadSettings(): Promise<void> {
+  const settings = (await browser.storage.local.get('settings')).settings as { hideShorts?: boolean; preferNebula?: boolean } | undefined;
+  hideShorts.checked = !!settings?.hideShorts;
+  preferNebula.checked = settings?.preferNebula ?? true;
+}
 // Each page (History, Channels, one channel) remembers its search, tag filter, tab,
 // how far you scrolled and how many rows were shown, so Back returns you to where you were.
 // Kept for this browser tab's session.
@@ -1309,9 +1420,8 @@ window.addEventListener('pagehide', () => saveViewState(currentHash));
 
 async function init(): Promise<void> {
   $('version').textContent = `v${browser.runtime.getManifest().version}`;
-  const { settings, lastSyncAt } = await browser.storage.local.get(['settings', 'lastSyncAt']);
-  hideShorts.checked = !!(settings as { hideShorts?: boolean } | undefined)?.hideShorts;
-  preferNebula.checked = (settings as { preferNebula?: boolean } | undefined)?.preferNebula ?? true;
+  await loadSettings();
+  const { lastSyncAt } = await browser.storage.local.get('lastSyncAt');
   void browser.runtime.sendMessage({ type: 'getBusy' } satisfies Message).then((tasks) => showBusy((tasks as BusyTask[] | undefined) ?? [])).catch(() => {});
   const y = restoreViewState(currentHash);
   await render();

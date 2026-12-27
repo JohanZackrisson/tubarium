@@ -4,3 +4,5 @@ artifacts/
 *.zip
 .DS_Store
 .env*
+signing/
+tubarium-backup-*.json
