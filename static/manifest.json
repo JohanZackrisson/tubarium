@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Tubarium",
+  "version": "0.14.1",
+  "description": "A clean, personal view of your YouTube watch history.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "better-youtube@local",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "background": { "scripts": ["background.js"] },
+  "icons": { "48": "icons/icon.svg", "96": "icons/icon.svg" },
+  "action": { "default_title": "Open Tubarium", "default_icon": "icons/icon.svg" },
+  "permissions": ["storage", "unlimitedStorage"],
+  "host_permissions": ["https://www.youtube.com/*", "https://nebula.tv/*", "https://content.api.nebula.app/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://nebula.tv/*"],
+      "js": ["nebulatrack.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tubarium</title>
+  <link rel="icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>Tubarium <span id="version" class="version"></span></h1>
+    <nav>
+      <a href="#history" data-view="history">History</a>
+      <a href="#channels" data-view="channels">Channels</a>
+      <a href="#discover" data-view="discover">Discover</a>
+    </nav>
+    <input id="search" type="search" placeholder="Search your history" autocomplete="off">
+    <label class="toggle"><input id="hideShorts" type="checkbox"> Hide Shorts</label>
+    <label class="toggle" title="Open clips on Nebula when they're there, otherwise on YouTube"><input id="preferNebula" type="checkbox"> Prefer Nebula</label>
+    <div class="actions">
+      <button id="grant" hidden>Allow access to youtube.com</button>
+      <button id="grantNebula" hidden>Allow access to Nebula</button>
+      <button id="sync" title="Fetch what you've watched since the last sync">Sync</button>
+      <button id="full" class="secondary" title="Read your whole history again">Full sync</button>
+    </div>
+    <div id="busyBar" aria-hidden="true"></div>
+  </header>
+  <p id="status" role="status"></p>
+  <main id="main"><p class="empty">Loading…</p></main>
+  <div id="busyLabel"><span class="spinner" aria-hidden="true"></span><span id="busyText"></span></div>
+  <script src="app.js"></script>
+</body>
+</html>
