@@ -7,3 +7,4 @@ artifacts/
 signing/
 tubarium-backup-*.json
 release/
+.secret

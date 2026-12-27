@@ -3,14 +3,16 @@
 //   npm run release            next small version (0.15.2 -> 0.15.3)
 //   npm run release minor      next feature version (0.15.2 -> 0.16.0); major works too
 //   npm run release 0.15.2     exactly this version, e.g. to make the files again
-//   add --no-open (after --) to not open the folder and Mozilla's site at the end
+//   add -- --no-open to not open the folder and Mozilla's site at the end
 //
 // It works in a temporary copy, built from the same files as the source zip with the exact tools in
-// package-lock.json. If anything fails, your folder is left as it was. It doesn't commit, push or upload.
+// package-lock.json. If anything fails, your folder is left as it was. It doesn't commit, push or upload:
+// npm run publish (publish.mjs) runs this and then uploads the result.
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { currentVersion, nextVersion } from './version.mjs';
 
 const HUB = 'https://addons.mozilla.org/developers/addons';
 const ICON_SIZES = [32, 64, 128];
@@ -36,30 +38,19 @@ function step(text, job) {
   return result;
 }
 
-function nextVersion(current, want) {
-  const now = current.split('.').map(Number);
-  if (want === 'major') return `${now[0] + 1}.0.0`;
-  if (want === 'minor') return `${now[0]}.${now[1] + 1}.0`;
-  if (want === 'patch') return `${now[0]}.${now[1]}.${now[2] + 1}`;
-  if (!/^(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2}$/.test(want)) throw new Error(`"${want}" isn't a version. Use patch, minor, major, or a number like 1.2.3.`);
-  const wanted = want.split('.').map(Number);
-  const i = wanted.findIndex((n, k) => n !== now[k]);
-  if (i >= 0 && wanted[i] < now[i]) throw new Error(`${want} is older than the current version, ${current}.`);
-  return want;
-}
-
 function release() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error(`This needs Node 22 or newer; you have ${process.version}.`);
   const args = process.argv.slice(2);
-  const wants = args.filter((a) => a !== '--no-open');
+  const wants = args.filter((a) => !a.startsWith('--'));
   if (wants.length > 1) throw new Error(`Expected one version, got: ${wants.join(' ')}`);
-  const current = JSON.parse(readFileSync(join(root, 'static/manifest.json'), 'utf8')).version;
+  const current = currentVersion();
   const version = nextVersion(current, wants[0] ?? 'patch');
   console.log(`Tubarium ${current} -> ${version}\n`);
 
   // Everything git would track, including edits you haven't committed yet.
   const files = run('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root)
     .split('\0').filter((f) => f && existsSync(join(root, f)));
+  if (files.includes('.secret')) throw new Error("Git doesn't ignore .secret, so your API keys would end up in the source zip. Add it to .gitignore, and run git rm --cached .secret if git already tracks it.");
   const extra = run('git', ['ls-files', '--others', '--exclude-standard'], root).trim();
   if (extra) console.log(`These files aren't in git yet, and go into the source zip too:\n${extra}\n`);
   for (const f of files) {
@@ -91,6 +82,7 @@ function release() {
   renameSync(join(root, 'dist.new'), join(root, 'dist'));
   for (const f of VERSION_FILES) cpSync(join(work, f), join(root, f));
 
+  if (args.includes('--for-publish')) return;
   console.log(`
 Done. The files are in release/${version}/:
   ${name}-upload.zip   the add-on
