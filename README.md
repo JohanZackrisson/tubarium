@@ -162,7 +162,7 @@ It then opens that folder and Mozilla's site. If a check fails in either command
 For add-on reviewers. The JavaScript in the submitted add-on is bundled, but not minified, by esbuild from the TypeScript in `src/`.
 There is no other generated code, and no third-party library ends up in the add-on.
 
-- Needs Node 22 or newer. The output is the same on macOS and Linux. All tools are open source, and their versions are fixed in `package-lock.json`.
+- Needs Node 22.12 or newer. The output is the same on macOS and Linux. All tools are open source, and their versions are fixed in `package-lock.json`.
 - Run `npm ci`, then `npm run build`. The result is in `dist/`, which matches the contents of the submitted zip.
 
 ## License
