@@ -9,6 +9,7 @@ import { channelKey, matchesQuery, summarizeChannels } from './channels.ts';
 import { agoToTime, isoDate } from './dates.ts';
 import { nebulaChannelUrl, nebulaVideoUrl, type NebulaDirectory, type NebulaMatches, type NebulaOverrides } from './nebula.ts';
 import { nebulaOnlySlug } from './nebulahistory.ts';
+import { loadThumb, thumbSources } from './thumbs.ts';
 import { groupTags, loadTags, saveTags, suggestTags, tagChannel, tagCounts, tagLabel, untagChannel, type TagState } from './tags.ts';
 
 const YT = { origins: ['https://www.youtube.com/*'] };
@@ -181,8 +182,10 @@ function youtubeUrl(v: Video): string {
 }
 
 function thumb(v: Video): HTMLElement {
+  const img = el('img', { loading: 'lazy', alt: '' });
+  loadThumb(img, thumbSources(v.thumbnail, nebulaOnlySlug(v.videoId) ? undefined : v.videoId));
   return el('div', { className: 'thumb' },
-    el('img', { loading: 'lazy', alt: '', src: v.thumbnail ?? (nebulaOnlySlug(v.videoId) ? '' : `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`) }),
+    img,
     v.duration ? el('span', { className: 'dur', textContent: v.duration }) : undefined,
     v.progressPercent ? progressBar(v.progressPercent) : undefined);
 }
@@ -649,7 +652,8 @@ function timeAgo(ms: number): string {
 interface ChannelCard {
   key: string;
   name: string;
-  thumbnail?: string;
+  /** Image addresses to try, best first. */
+  images: string[];
   watched: number;
   newCount: number;
   lastUploadAt?: number;
@@ -684,7 +688,7 @@ async function subscriptionCards(videos: Record<string, StoredVideo>, order: str
       return {
         key: c.channelId,
         name: c.name,
-        thumbnail: latest?.thumbnail ?? (latest ? `https://i.ytimg.com/vi/${latest.videoId}/mqdefault.jpg` : c.thumbnail),
+        images: latest ? thumbSources(latest.thumbnail, latest.videoId) : thumbSources(c.thumbnail, undefined),
         watched: watchedBy.get(c.channelId) ?? 0,
         newCount,
         lastUploadAt,
@@ -713,7 +717,8 @@ async function renderChannels(videos: Record<string, StoredVideo>, order: string
     });
   const grid = el('div', { className: 'channels' });
   for (const c of channels) {
-    const img = el('img', { loading: 'lazy', alt: '', draggable: false, src: c.thumbnail ?? '' });
+    const img = el('img', { loading: 'lazy', alt: '', draggable: false });
+    loadThumb(img, c.images);
     const name = el('div', { className: 'name', textContent: c.name });
     if (c.newCount) name.append(el('span', { className: 'badge', textContent: `${c.newCount} new` }));
     if (nebula.channels[c.key]) name.append(nebulaBadge('This channel is on Nebula'));
