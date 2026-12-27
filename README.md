@@ -97,7 +97,8 @@ to that ID, so a new ID starts with empty data. To move over, save a backup in t
 
 ## Install a signed copy
 Firefox only keeps an extension after a restart if Mozilla has signed it. Each version has to be signed once:
-1. Run `npm run release` (see below) and upload the new version at https://addons.mozilla.org/developers/.
+1. Run `npm run release` (see below) and upload the new version at https://addons.mozilla.org/developers/. If Tubarium is on Mozilla's
+   public site, `npm run publish` does both, and you can install it from its page there once it's approved.
 2. If you chose **On your own** for distribution: download the signed file, then in `about:addons` click the cog and choose
    **Install Add-on From File…**.
 
@@ -134,19 +135,31 @@ npm test
 npm run typecheck
 npm run lint       # web-ext lint
 npm run release    # everything Mozilla needs, in release/<version>/
+npm run publish    # the same, and then uploads it to Mozilla
 ```
 
 ## Publish a new version
-Run `npm run release`. It raises the version (Mozilla refuses one it has already seen), runs the type check, the tests and
-Mozilla's checker, and puts these in `release/<version>/`:
+Run `npm run publish`. It builds and checks the new version, asks you to confirm, and uploads it with its source code to Tubarium's
+public page on Mozilla's site. Mozilla then reviews it, and Firefox updates everyone who installed it from there.
+
+- **Version:** Mozilla takes each version number once. If the current one isn't on Mozilla's site yet, it publishes that one; otherwise it
+  goes from 0.15.2 to 0.15.3. `npm run publish minor` goes to 0.16.0, `npm run publish major` to 1.0.0, and `npm run publish 0.17.0` to exactly that.
+- **Keys:** it reads your API keys, from https://addons.mozilla.org/developers/addon/api/key/, in a file called `.secret` in this folder.
+  Git ignores that file, and it's never part of the zips. Keep it that way: this repository is public, and anyone with the keys can
+  publish as you. It has two lines:
+  ```
+  WEB_EXT_API_KEY=<the JWT issuer>
+  WEB_EXT_API_SECRET=<the JWT secret>
+  ```
+- **The very first version** has to be submitted on Mozilla's site, because it needs the page's texts, category and license.
+- It doesn't commit or push. It prints the command that does.
+
+`npm run release` does everything except the upload. It takes the same version words, and puts these in `release/<version>/`:
 - `tubarium-<version>-upload.zip`: the add-on.
 - `tubarium-<version>-source.zip`: for the source code question, which you answer with Yes.
 - `tubarium-icon-32.png`, `-64.png` and `-128.png`: the icon, for the add-on's page.
 
-It then opens that folder and Mozilla's site. It doesn't upload, commit or push. If a check fails, nothing in this folder changes.
-
-`npm run release` takes 0.15.2 to 0.15.3, `npm run release minor` to 0.16.0, and `npm run release major` to 1.0.0.
-`npm run release 0.15.2` uses exactly that version, for example to make the same files again.
+It then opens that folder and Mozilla's site. If a check fails in either command, nothing in this folder changes.
 
 ## Build the exact files Mozilla receives
 For add-on reviewers. The JavaScript in the submitted add-on is bundled, but not minified, by esbuild from the TypeScript in `src/`.
