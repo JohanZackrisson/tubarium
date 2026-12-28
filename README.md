@@ -51,6 +51,8 @@ A clean, personal view of your YouTube watch history.
     You need to be signed in to nebula.tv in this Firefox. It uses that sign-in in a background nebula.tv tab, and never stores it.
     A clip that's on both sites is one entry. One with no YouTube version found opens on Nebula.
   - The channel and clip lists come from Nebula's public data, read without signing in. If you see **Allow access to Nebula**, click it once.
+    **Sync** reads the new clips of all channels as one list, and a channel's full list only the first time. **Full sync** reads every
+    channel's list again, which also picks up renamed clips; it goes slowly, because Nebula refuses more than about 30 requests a minute.
 - **Settings**: **Prefer Nebula**, and backups.
   - **Save backup to file** writes everything the extension has stored (history, ratings, tags, marked clips, settings and the
     lists it has read) to `tubarium-backup-<date>.json` in your downloads. The file lists what you've watched, so keep it private.

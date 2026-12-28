@@ -140,12 +140,14 @@ async function importNebula(full: boolean): Promise<void> {
     if (tabId !== undefined) void browser.tabs.remove(tabId).catch(() => {});
   }
   try {
-    await syncNebula(full).catch(logError);
+    const failed = await syncNebula(full).catch((e) => (logError(e), undefined));
     await (writeChain = writeChain.then(applyNebulaHistory).catch(logError));
     if (!text) {
       const { videos } = await loadAll();
       text = `${Object.values(videos).filter((v) => v.watchedOn === 'nebula').length} clips in your history were last watched on Nebula.`;
     }
+    if (failed === undefined) text += ' Reading Nebula’s channel list failed; the next sync tries again.';
+    else if (failed) text += ` The new clips of ${failed} Nebula ${failed === 1 ? 'channel' : 'channels'} couldn’t be read; the next sync tries again.`;
   } finally {
     importing = false;
     clearBusy('nebulaHistory');

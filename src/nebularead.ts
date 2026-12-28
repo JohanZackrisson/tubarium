@@ -1,6 +1,7 @@
 // Runs on nebula.tv, in the tab the extension opens during a sync. Reads your
 // Watch History the way Nebula's own Library page does, signed in as you. The
 // sign-in is only sent to Nebula, and never leaves this page or gets stored.
+import { patiently } from './nebulafetch.ts';
 import { toPlay, type NebulaPlay } from './nebulahistory.ts';
 
 const AUTH = 'https://users.api.nebula.app/api/v1/authorization/';
@@ -39,11 +40,13 @@ export async function readNebulaHistory(known: Record<string, number>, full: boo
   if (!(await authorize())) return result;
   result.signedIn = true;
 
+  // Waits when Nebula says it's asked too much, instead of giving up halfway.
+  const ask = (url: string) => patiently(() => pageFetch(url, { headers: { Authorization: `Bearer ${pass}` } }));
   const get = async (url: string): Promise<any> => {
     if (!url.startsWith(API)) throw new Error('Unexpected address from Nebula.');
-    let res = await pageFetch(url, { headers: { Authorization: `Bearer ${pass}` } });
+    let res = await ask(url);
     // The pass only lasts a while; get a new one once.
-    if (res.status === 401 && (await authorize())) res = await pageFetch(url, { headers: { Authorization: `Bearer ${pass}` } });
+    if (res.status === 401 && (await authorize())) res = await ask(url);
     if (!res.ok) throw new Error(`Nebula answered ${res.status}.`);
     return res.json();
   };
