@@ -8,57 +8,15 @@ import type { NebulaHistoryRead } from './nebularead.ts';
 import { clearBusy, setBusy } from './busy.ts';
 import { loadAll } from './storage.ts';
 import { agoToTime } from './dates.ts';
-import { channelMatcher, matchClips, type Clip, type NebulaChannel, type NebulaDirectory, type NebulaEpisode, type NebulaEpisodes, type NebulaMatches, type NebulaOverrides } from './nebula.ts';
+import { API, nebulaReader, planCatchUp, readChannel, readDirectory, readNewClips, withNewClips } from './nebulafetch.ts';
+import { channelMatcher, matchClips, type Clip, type NebulaChannel, type NebulaDirectory, type NebulaEpisodes, type NebulaMatches, type NebulaOverrides } from './nebula.ts';
 
-const API = 'https://content.api.nebula.app';
 export const NEBULA_ORIGINS = { origins: ['https://nebula.tv/*', `${API}/*`] };
 const DIRECTORY_MS = 24 * 60 * 60 * 1000;
 const EPISODES_MS = 60 * 60 * 1000;
-const PAGE_DELAY_MS = 250;
-const MAX_PAGES = 40;
 
 const log = (...args: unknown[]) => console.log('[Tubarium] Nebula:', ...args);
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function api(url: string): Promise<{ results: any[]; next: string | null }> {
-  // Only ever follow the API's own "next" links.
-  if (!url.startsWith(`${API}/`)) throw new Error('Unexpected address from Nebula.');
-  const res = await fetch(url, { credentials: 'omit' });
-  if (!res.ok) throw new Error(`Nebula answered ${res.status}.`);
-  const page = await res.json();
-  if (!Array.isArray(page?.results)) throw new Error('Nebula’s answer had an unexpected format.');
-  return page;
-}
-
-async function readDirectory(): Promise<NebulaDirectory> {
-  const channels: NebulaChannel[] = [];
-  let url: string | null = `${API}/video_channels/?page_size=100`;
-  for (let n = 0; url && n < MAX_PAGES; n++) {
-    const page = await api(url);
-    for (const c of page.results) if (c.id && c.slug && c.title) channels.push({ id: c.id, slug: c.slug, title: c.title, aliases: c.slug_aliases ?? [] });
-    url = page.next;
-    if (url) await pause(PAGE_DELAY_MS);
-  }
-  return { fetchedAt: Date.now(), channels };
-}
-
-/** Newest first. Stops once it reaches episodes in `known`. */
-async function readEpisodes(channel: NebulaChannel, known: NebulaEpisode[]): Promise<NebulaEpisodes> {
-  const old = new Map(known.map((e) => [e.slug, e]));
-  const fresh: NebulaEpisode[] = [];
-  let url: string | null = `${API}/video_channels/${encodeURIComponent(channel.id)}/video_episodes/?ordering=-published_at&page_size=100`;
-  for (let n = 0; url && n < MAX_PAGES; n++) {
-    const page = await api(url);
-    for (const e of page.results) {
-      if (e.slug && e.title) fresh.push({ slug: e.slug, title: e.title, duration: e.duration || undefined, publishedAt: Date.parse(e.published_at) || undefined });
-    }
-    if (page.results.some((e) => old.has(e.slug))) break;
-    url = page.next;
-    if (url) await pause(PAGE_DELAY_MS);
-  }
-  for (const e of fresh) old.delete(e.slug);
-  return { fetchedAt: Date.now(), items: [...fresh, ...old.values()] };
-}
+const get = nebulaReader((ms) => setBusy('nebula', `Nebula asked to slow down; going on in ${Math.round(ms / 1000)} seconds…`));
 
 interface KnownChannel {
   name?: string;
@@ -135,7 +93,7 @@ async function rematch(): Promise<void> {
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-let syncing: Promise<void> | undefined;
+let syncing: Promise<number> | undefined;
 
 /** Matches again shortly, once a burst of storage changes has settled, fetching episodes for channels that are new to it. */
 export function rematchSoon(): void {
@@ -143,45 +101,71 @@ export function rematchSoon(): void {
   timer = setTimeout(() => void syncNebula(false).catch((e) => log(e)), 1000);
 }
 
-/** Refreshes the Nebula lists that are out of date, then matches. One run at a time. */
-export function syncNebula(full: boolean): Promise<void> {
+/**
+ * Refreshes the Nebula lists that are out of date, then matches. One run at a time.
+ * Resolves to how many channels couldn't be read; the next run tries those again.
+ */
+export function syncNebula(full: boolean): Promise<number> {
   // A request during a run waits for it, then runs with what has changed since.
-  const run = (syncing ?? Promise.resolve()).catch(() => {}).then(() => doSync(full));
+  const run = (syncing ?? Promise.resolve(0)).catch(() => 0).then(() => doSync(full));
   syncing = run;
   return run;
 }
 
-async function doSync(full: boolean): Promise<void> {
-  if (!(await browser.permissions.contains(NEBULA_ORIGINS))) return;
+async function doSync(full: boolean): Promise<number> {
+  if (!(await browser.permissions.contains(NEBULA_ORIGINS))) return 0;
   const got = await browser.storage.local.get(null);
   let dir = got.nebula as NebulaDirectory | undefined;
   try {
     if (full || !dir || Date.now() - dir.fetchedAt > DIRECTORY_MS) {
       setBusy('nebula', 'Reading Nebula’s channel list…');
-      dir = await readDirectory();
+      dir = await readDirectory(get);
       await browser.storage.local.set({ nebula: dir });
       log('channels on Nebula', dir.channels.length);
     }
     const mine = matchChannels(collect(got), dir, (got.nebulaOverrides as NebulaOverrides | undefined) ?? {});
-    let read = 0;
-    for (const channel of new Map([...mine.values()].map((c) => [c.slug, c])).values()) {
-      const key = `nebulaEpisodes:${channel.slug}`;
-      const old = got[key] as NebulaEpisodes | undefined;
-      if (!full && old && Date.now() - old.fetchedAt < EPISODES_MS) continue;
-      setBusy('nebula', `Reading ${channel.title}’s clips on Nebula…`);
-      try {
-        await browser.storage.local.set({ [key]: await readEpisodes(channel, full ? [] : (old?.items ?? [])) });
-        read++;
-      } catch (e) {
-        log('could not read', channel.slug, e);
-      }
-      await pause(PAGE_DELAY_MS);
-    }
-    if (read) log('read clips of', read, 'channels;', mine.size, 'of your channels are on Nebula');
+    return await refreshClips(new Map([...mine.values()].map((c) => [c.slug, c])), got, full);
   } finally {
     // Even if Nebula couldn't be reached, match against what's stored.
     await rematch().finally(() => clearBusy('nebula'));
   }
+}
+
+/** Brings the clip lists of `channels` up to date. Returns how many couldn't be read. */
+async function refreshClips(channels: Map<string, NebulaChannel>, got: Record<string, unknown>, full: boolean): Promise<number> {
+  const keyOf = (slug: string) => `nebulaEpisodes:${slug}`;
+  const stored = (slug: string) => got[keyOf(slug)] as NebulaEpisodes | undefined;
+  const now = Date.now();
+  // Channels that are new to us, and all of them in a full sync, are read one by one.
+  const whole = [...channels.keys()].filter((slug) => full || !stored(slug));
+  const old = [...channels.keys()].filter((slug) => !full && stored(slug) && now - stored(slug)!.fetchedAt >= EPISODES_MS);
+  const { since, alone } = planCatchUp(Object.fromEntries(old.map((slug) => [slug, stored(slug)!.fetchedAt])), now);
+
+  let failed = 0;
+  if (since !== undefined) {
+    const together = old.filter((slug) => !alone.includes(slug));
+    setBusy('nebula', 'Reading new clips on Nebula…');
+    try {
+      const fresh = await readNewClips(get, since);
+      // As of when it was asked for, so a clip published meanwhile is still new next time.
+      await browser.storage.local.set(Object.fromEntries(together.map((slug) => [keyOf(slug), withNewClips(stored(slug)!, fresh.get(slug), now)])));
+      log('read new clips of', together.length, 'channels in one list');
+    } catch (e) {
+      failed += together.length;
+      log('could not read the list of new clips', e);
+    }
+  }
+  for (const slug of [...alone, ...whole]) {
+    const channel = channels.get(slug)!;
+    setBusy('nebula', `Reading ${channel.title}’s clips on Nebula…`);
+    try {
+      await browser.storage.local.set({ [keyOf(slug)]: await readChannel(get, channel, full ? [] : stored(slug)?.items) });
+    } catch (e) {
+      failed++;
+      log('could not read', slug, e);
+    }
+  }
+  return failed;
 }
 
 /**
