@@ -11,6 +11,7 @@ import {
   withNewClips,
   type NebulaItem,
 } from '../src/nebulafetch.ts';
+import { readFollows } from '../src/nebularead.ts';
 
 const DAY = 86_400_000;
 const NOW = Date.parse('2026-12-28T12:00:00Z');
@@ -176,4 +177,12 @@ test('remembers when a clip turned up, but not for the first list of a channel',
   const second = withFirstSeen(list(2, 'b', 'a'), first);
   const third = withFirstSeen(list(3, 'c', 'b', 'a'), second);
   assert.deepEqual(third.items.map((e) => e.firstSeenAt), [3, 2, undefined]);
+});
+
+test('reads all the channels you follow, or throws', async () => {
+  const channel = (slug: string) => ({ id: `video_channel:${slug}`, slug, title: slug.toUpperCase() });
+  const two = pages([channel('a')], [channel('b'), {}]);
+  assert.deepEqual((await readFollows(two.get)).map((c) => c.slug), ['a', 'b']);
+  assert.match(two.asked[0], /video_channels\/\?following=true/);
+  await assert.rejects(readFollows(async () => ({ following: ['Can not filter by user engagement'] })));
 });

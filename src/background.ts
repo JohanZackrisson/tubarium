@@ -131,7 +131,7 @@ browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     return;
   }
   if (msg.type === 'syncNebula') {
-    return syncNebula(!!msg.full);
+    return syncNebula(!!msg.full, msg.channel);
   }
   if (msg.type === 'nebulaWatched') {
     void writeInTurn(async () => {
@@ -199,6 +199,7 @@ async function importNebula(full: boolean): Promise<void> {
   importing = true;
   let tabId: number | undefined;
   let text = '';
+  let noFollows = false;
   try {
     nebulaStatus('Reading your Nebula history…');
     setBusy('nebulaHistory', 'Reading your Nebula history…');
@@ -215,6 +216,7 @@ async function importNebula(full: boolean): Promise<void> {
     } else if (!got.plays.length && got.skipped) {
       text = 'Nebula history not read: its entries had an unexpected format.';
     }
+    noFollows = got.signedIn && !got.follows;
   } catch (e) {
     logError(e);
     text = `Reading your Nebula history failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -235,6 +237,9 @@ async function importNebula(full: boolean): Promise<void> {
       const { videos } = await loadAll();
       text = `${Object.values(videos).filter(lastPlayedOnNebula).length} clips ` +
         `in your history were last watched on Nebula.`;
+    }
+    if (noFollows) {
+      text += ' The channels you follow on Nebula couldn’t be read; the next sync tries again.';
     }
     if (failed === undefined) {
       text += ' Reading Nebula’s channel list failed; the next sync tries again.';

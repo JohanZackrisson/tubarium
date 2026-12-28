@@ -29,6 +29,10 @@ export const nebulaOnlyId = (slug: string): string => PREFIX + slug;
 export const nebulaOnlySlug = (videoId: string): string | undefined =>
   videoId.startsWith(PREFIX) ? videoId.slice(PREFIX.length) : undefined;
 
+/** Channels you follow on Nebula but not on YouTube have this key instead of a YouTube channel id. */
+export const nebulaChannelKey = nebulaOnlyId;
+export const nebulaChannelSlug = nebulaOnlySlug;
+
 /** 754 → "12:34" */
 export function clock(seconds: number): string {
   const s = Math.round(seconds);

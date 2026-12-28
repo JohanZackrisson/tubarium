@@ -44,6 +44,8 @@ A clean, personal view of your YouTube watch history.
   - Nebula doesn't say which YouTube video a clip corresponds to. Channels are matched by name, and clips by title, length and date,
     so a few clips with a completely different title are missed and open on YouTube. Point at the badge to see the clip's title on Nebula.
     When the titles differ, a channel page has **Not the same clip** to take back a wrong match.
+  - **Channels you follow on Nebula** are on the **Channels** page too, even without a YouTube subscription. The page of such a channel
+    lists all its Nebula clips. **Sync** reads which ones you follow with your nebula.tv sign-in, together with your Watch History.
   - **Clips that are only on Nebula** are in the channel's **Not watched** and **All uploads** lists, count as new uploads, and can be
     marked as watched. They are the ones Nebula marks as its originals or as extras for its subscribers, and clips from the last 45 days
     that have come out on Nebula first. Once such a clip is on YouTube too, the two become one, and what you marked still counts.
@@ -58,7 +60,9 @@ A clean, personal view of your YouTube watch history.
     You need to be signed in to nebula.tv in this Firefox. It uses that sign-in in a background nebula.tv tab, and never stores it.
     A clip that's on both sites is one entry. One with no YouTube version found opens on Nebula.
   - The channel and clip lists come from Nebula's public data, read without signing in. If you see **Allow access to Nebula**, click it once.
-    **Sync** reads the new clips of all channels as one list, and a channel's full list only the first time. **Full sync** reads every
+    **Sync** reads clips of the channels you subscribe to on YouTube and the ones you follow on Nebula. Any other channel is read when you
+    open its page; until then its clips open on YouTube, and one you've watched on both sites can be in **History** twice.
+    New clips of all these channels come as one list, and a channel's full list is read only the first time. **Full sync** reads each
     channel's list again, which also picks up renamed clips; it goes slowly, because Nebula refuses more than about 30 requests a minute.
 - **Settings**: **Prefer Nebula**, and backups.
   - **Save backup to file** writes everything the extension has stored (history, ratings, tags, marked clips, settings and the

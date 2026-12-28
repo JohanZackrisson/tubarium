@@ -9,6 +9,12 @@ export interface NebulaChannel {
   aliases?: string[];
 }
 
+/** The channels you follow on Nebula, as last read, stored under "nebulaFollows". */
+export interface NebulaFollows {
+  fetchedAt: number;
+  channels: NebulaChannel[];
+}
+
 export interface NebulaEpisode {
   slug: string;
   title: string;
@@ -87,6 +93,9 @@ function nameForms(name: string): string[] {
   return [...new Set([squash(name), squash(plain), ...(short.length >= 4 ? [short] : [])])].filter(Boolean);
 }
 
+/** Nicknames such as "ext" or "hai" are too short to say it's the same channel. */
+const MIN_NICKNAME = 5;
+
 /** Returns a function that finds the Nebula channel for a YouTube channel name. */
 export function channelMatcher(channels: NebulaChannel[]): (name: string) => NebulaChannel | undefined {
   const exact = new Map<string, NebulaChannel>();
@@ -97,7 +106,8 @@ export function channelMatcher(channels: NebulaChannel[]): (name: string) => Neb
   for (const c of channels) {
     // Series such as "Tom Scott: England" can have the creator's bare name as their address.
     const series = /[:—]/.test(c.title);
-    const names = [...nameForms(c.title), ...(series ? [] : [c.slug, ...(c.aliases ?? [])].map(squash))];
+    const nicknames = series ? [] : [c.slug, ...(c.aliases ?? [])].map(squash);
+    const names = [...nameForms(c.title), ...nicknames.filter((n) => n.length >= MIN_NICKNAME)];
     // A loose name that fits two channels is no use.
     for (const n of new Set(names)) {
       loose.set(n, loose.has(n) ? null : c);

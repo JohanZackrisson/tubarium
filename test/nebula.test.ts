@@ -33,6 +33,8 @@ const find = channelMatcher([
   ch('The Prince'),
   ch('münecat', 'munecat'),
   ch('Real Engineering'),
+  ch('Half as Interesting', 'halfasinteresting', ['hai']),
+  ch('Dave Wiskus', 'dwiskus'),
   ch('Money & Macro'),
   ch('TLDR News UK', 'tldrnewsuk'),
   ch('TLDR News EU', 'tldrnewseu'),
@@ -47,10 +49,12 @@ test('channels match by name, allowing for small differences', () => {
   assert.equal(slug('Schaffrillas Productions'), 'schaffrillas');
   assert.equal(slug('münecat'), 'munecat');
   assert.equal(slug('Money & Macro'), 'moneymacro');
+  assert.equal(slug('dwiskus'), 'dwiskus');
 });
 
 test('channels that only look alike do not match', () => {
-  for (const name of ['Tom Scott', 'Prince', 'TLDR News', 'Real Engineering Podcast', 'Official Channel', '']) {
+  const others = ['EXT', 'Hai', 'Tom Scott', 'Prince', 'TLDR News', 'Real Engineering Podcast', 'Official Channel', ''];
+  for (const name of others) {
     assert.equal(find(name), undefined, name);
   }
 });

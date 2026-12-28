@@ -133,6 +133,13 @@ export function nebulaThumb(src: unknown): string | undefined {
 /** How Nebula marks what's not on YouTube. Its "is_nebula_first" stays on after the clip has come to YouTube. */
 const EXCLUSIVE = ['is_nebula_original', 'is_nebula_plus'];
 
+export function toChannel(c: NebulaItem | undefined): NebulaChannel | undefined {
+  if (!c?.id || !c.slug || !c.title) {
+    return undefined;
+  }
+  return { id: c.id, slug: c.slug, title: c.title, aliases: c.slug_aliases ?? [] };
+}
+
 function toEpisode(e: NebulaItem | undefined): NebulaEpisode | undefined {
   if (!e?.slug || !e.title) {
     return undefined;
@@ -156,11 +163,7 @@ export async function readDirectory(
   let url: string | null = `${API}/video_channels/?page_size=${PAGE_SIZE}`;
   for (let n = 0; url && n < MAX_PAGES; n++) {
     const page: Page = await get(url);
-    for (const c of page.results) {
-      if (c.id && c.slug && c.title) {
-        channels.push({ id: c.id, slug: c.slug, title: c.title, aliases: c.slug_aliases ?? [] });
-      }
-    }
+    channels.push(...page.results.map(toChannel).filter((c) => c !== undefined));
     url = page.next;
   }
   return { fetchedAt, channels };

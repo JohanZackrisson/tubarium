@@ -93,7 +93,8 @@ export type Message =
   | { type: 'findRelated'; seeds: RelatedSeed[] }
   | { type: 'relatedVideos'; videoId: string }
   | { type: 'discoverProgress'; text: string; done: boolean }
-  | { type: 'syncNebula'; full?: boolean }
+  /** With `channel`, a channel key, only that channel's list is brought up to date. */
+  | { type: 'syncNebula'; full?: boolean; channel?: string }
   | { type: 'readNebulaHistory'; known: Record<string, number>; full: boolean }
   | { type: 'nebulaStatus'; text: string }
   | { type: 'nebulaWatched'; slug: string; at: number; duration: number }

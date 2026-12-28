@@ -11,7 +11,7 @@ import type {
 } from './messages.ts';
 import type { HistoryItem } from './parse.ts';
 import { channelKey } from './channels.ts';
-import { applyPlays, nebulaOnlySlug, type NebulaPlay } from './nebulahistory.ts';
+import { applyPlays, nebulaChannelSlug, nebulaOnlySlug, type NebulaPlay } from './nebulahistory.ts';
 import type { NebulaHistoryRead } from './nebularead.ts';
 import { clearBusy, setBusy } from './busy.ts';
 import { makeQueue, type InTurn } from './queue.ts';
@@ -36,6 +36,7 @@ import {
   type NebulaChannel,
   type NebulaDirectory,
   type NebulaEpisodes,
+  type NebulaFollows,
   type NebulaMatches,
   type NebulaOnly,
   type NebulaOverrides,
@@ -147,6 +148,28 @@ function matchChannels(
   return out;
 }
 
+/**
+ * The Nebula channels whose clips a sync reads: those of your YouTube subscriptions, and the ones you follow on
+ * Nebula. Any other channel is read when you open its page: then `opened` is its key, and it's the only one.
+ */
+function channelsToRead(
+  got: Record<string, unknown>,
+  dir: NebulaDirectory,
+  opened: string | undefined,
+): Map<string, NebulaChannel> {
+  const matched = matchChannels(collect(got), dir, (got.nebulaOverrides as NebulaOverrides | undefined) ?? {});
+  const follows = (got.nebulaFollows as NebulaFollows | undefined)?.channels ?? [];
+  let list: (NebulaChannel | undefined)[];
+  if (opened) {
+    const slug = nebulaChannelSlug(opened);
+    list = [slug ? [...follows, ...dir.channels].find((c) => c.slug === slug) : matched.get(opened)];
+  } else {
+    const subs = (got.subscriptions as Subscriptions | undefined)?.channels ?? [];
+    list = [...subs.map((c) => matched.get(c.channelId)), ...follows];
+  }
+  return new Map(list.filter((c) => c !== undefined).map((c) => [c.slug, c]));
+}
+
 /** The same clip can come out on YouTube a little earlier than on Nebula. */
 const MARGIN_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -233,14 +256,15 @@ async function rematchNow(): Promise<void> {
 
 /**
  * Refreshes the Nebula lists that are out of date, then matches. One run at a time.
+ * With `opened`, the key of a channel page you opened, it only refreshes that channel's list.
  * Resolves to how many channels couldn't be read; the next run tries those again.
  */
-export function syncNebula(full: boolean): Promise<number> {
+export function syncNebula(full: boolean, opened?: string): Promise<number> {
   // A request during a run waits for it, then runs with what has changed since.
-  return oneSyncAtATime(() => doSync(full));
+  return oneSyncAtATime(() => doSync(full, opened));
 }
 
-async function doSync(full: boolean): Promise<number> {
+async function doSync(full: boolean, opened: string | undefined): Promise<number> {
   if (!(await browser.permissions.contains(NEBULA_ORIGINS))) {
     return 0;
   }
@@ -253,8 +277,7 @@ async function doSync(full: boolean): Promise<number> {
       await browser.storage.local.set({ nebula: dir });
       log('channels on Nebula', dir.channels.length);
     }
-    const mine = matchChannels(collect(got), dir, (got.nebulaOverrides as NebulaOverrides | undefined) ?? {});
-    return await refreshClips(new Map([...mine.values()].map((c) => [c.slug, c])), got, full);
+    return await refreshClips(channelsToRead(got, dir, opened), got, full);
   } finally {
     // Even if Nebula couldn't be reached, match against what's stored.
     try {
@@ -403,6 +426,11 @@ export async function fetchNebulaHistory(
   const known = Object.fromEntries(Object.values(old?.plays ?? {}).map((p) => [p.slug, p.at]));
   // The first time there's nothing to stop at, so it reads everything.
   const got = await read(known, full || !old);
+  if (got.follows) {
+    await browser.storage.local.set({
+      nebulaFollows: { fetchedAt: Date.now(), channels: got.follows } satisfies NebulaFollows,
+    });
+  }
   if (got.signedIn) {
     await inTurn(async () => {
       // You restored a backup meanwhile: leave that as it is. The next sync reads what it lacks.
