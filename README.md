@@ -42,7 +42,14 @@ A clean, personal view of your YouTube watch history.
 - **Nebula**: channels and clips that are also on Nebula get a **Nebula** badge. With **Prefer Nebula** ticked in **Settings** (the default),
   clicking such a clip opens it on Nebula, and **Watch on YouTube** next to it opens the YouTube version. Everything else opens on YouTube.
   - Nebula doesn't say which YouTube video a clip corresponds to. Channels are matched by name, and clips by title, length and date,
-    so a clip whose title was completely changed is missed and opens on YouTube. Point at the badge to see the clip's title on Nebula.
+    so a few clips with a completely different title are missed and open on YouTube. Point at the badge to see the clip's title on Nebula.
+    When the titles differ, a channel page has **Not the same clip** to take back a wrong match.
+  - **Clips that are only on Nebula** are in the channel's **Not watched** and **All uploads** lists, count as new uploads, and can be
+    marked as watched. They are the ones Nebula marks as its originals or as extras for its subscribers, and clips from the last 45 days
+    that have come out on Nebula first. Once such a clip is on YouTube too, the two become one, and what you marked still counts.
+    If one shows up twice because the titles are too different, pick its YouTube version with **Also on YouTube…**.
+    An older clip without that mark and without a match isn't listed, because it's nearly always on YouTube under another title.
+    Discover doesn't suggest Nebula-only clips, since Nebula gives no view counts.
   - A channel page shows its Nebula channel. **Not the same channel** removes a wrong match, and **Set its Nebula channel** adds a missing one.
   - What you watch on Nebula in this Firefox counts in your history here, with how far you got, if the clip has a match.
     YouTube itself doesn't learn about it.

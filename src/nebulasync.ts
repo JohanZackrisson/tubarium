@@ -24,17 +24,23 @@ import {
   readChannel,
   readDirectory,
   readNewClips,
+  withFirstSeen,
   withNewClips,
 } from './nebulafetch.ts';
 import {
   channelMatcher,
+  EPISODES_VERSION,
   matchClips,
+  nebulaOnlyClips,
   type Clip,
   type NebulaChannel,
   type NebulaDirectory,
   type NebulaEpisodes,
   type NebulaMatches,
+  type NebulaOnly,
   type NebulaOverrides,
+  type NebulaPairs,
+  type Span,
 } from './nebula.ts';
 
 export const NEBULA_ORIGINS = { origins: ['https://nebula.tv/*', `${API}/*`] };
@@ -141,6 +147,28 @@ function matchChannels(
   return out;
 }
 
+/** The same clip can come out on YouTube a little earlier than on Nebula. */
+const MARGIN_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** The times for which we've read all of a channel's YouTube uploads. */
+function uploadsKnown(key: string, got: Record<string, unknown>): Span[] {
+  const out: Span[] = [];
+  const oldest = (times: (number | undefined)[]) => Math.min(...times.filter((t) => t !== undefined));
+  const cache = got[`channel:${key}`] as ChannelUploads | undefined;
+  if (cache) {
+    // Without any older uploads left to load, the list is complete.
+    const from = cache.continuation
+      ? oldest(cache.items.map((i) => agoToTime(i.publishedText, cache.fetchedAt))) + MARGIN_MS
+      : 0;
+    out.push({ from, to: cache.fetchedAt });
+  }
+  const feed = got.subsFeed as SubsFeed | undefined;
+  if (feed && (got.subscriptions as Subscriptions | undefined)?.channels.some((c) => c.channelId === key)) {
+    out.push({ from: oldest(feed.items.map((i) => i.publishedAt)) + MARGIN_MS, to: feed.fetchedAt });
+  }
+  return out;
+}
+
 /** Works out the matches from what's stored, and saves them if they changed. */
 async function rematch(): Promise<void> {
   const got = await browser.storage.local.get(null);
@@ -149,16 +177,35 @@ async function rematch(): Promise<void> {
     return;
   }
   const known = collect(got);
+  const pairs = (got.nebulaPairs as NebulaPairs | undefined) ?? {};
+  const now = Date.now();
   const matches: NebulaMatches = { channels: {}, clips: {} };
+  const lists = new Map<string, NebulaEpisodes | undefined>();
   for (const [key, neb] of matchChannels(known, dir, (got.nebulaOverrides as NebulaOverrides | undefined) ?? {})) {
     matches.channels[key] = neb.slug;
-    const episodes = (got[`nebulaEpisodes:${neb.slug}`] as NebulaEpisodes | undefined)?.items ?? [];
-    for (const [videoId, e] of matchClips([...known.get(key)!.clips.values()], episodes)) {
+    const list = got[`nebulaEpisodes:${neb.slug}`] as NebulaEpisodes | undefined;
+    lists.set(key, list);
+    for (const [videoId, e] of matchClips([...known.get(key)!.clips.values()], list?.items ?? [], now, pairs)) {
       matches.clips[videoId] = { slug: e.slug, title: e.title };
     }
   }
-  if (JSON.stringify(matches) !== JSON.stringify(got.nebulaMatches)) {
-    await browser.storage.local.set({ nebulaMatches: matches });
+  const taken = new Set(Object.values(matches.clips).map((c) => c.slug));
+  const only: NebulaOnly = {};
+  for (const [key, list] of lists) {
+    // Older lists don't say what's only on Nebula. They're read again at the next sync.
+    if (!key.startsWith('UC') || list?.v !== EPISODES_VERSION) {
+      continue;
+    }
+    const clips = nebulaOnlyClips(list.items, taken, uploadsKnown(key, got), now, pairs);
+    if (clips.length) {
+      only[key] = clips;
+    }
+  }
+  const changed = Object.entries({ nebulaMatches: matches, nebulaOnly: only }).filter(
+    ([k, v]) => JSON.stringify(v) !== JSON.stringify(got[k]),
+  );
+  if (changed.length) {
+    await browser.storage.local.set(Object.fromEntries(changed));
   }
 }
 
@@ -176,6 +223,8 @@ export function rematchSoon(): void {
 
 async function rematchNow(): Promise<void> {
   try {
+    // What's stored may be enough, and reading Nebula's lists can take a while.
+    await rematch();
     await syncNebula(false);
   } catch (e) {
     log(e);
@@ -224,11 +273,12 @@ async function refreshClips(
 ): Promise<number> {
   const keyOf = (slug: string) => `nebulaEpisodes:${slug}`;
   const stored = (slug: string) => got[keyOf(slug)] as NebulaEpisodes | undefined;
+  const usable = (slug: string) => stored(slug)?.v === EPISODES_VERSION;
   const now = Date.now();
-  // Channels that are new to us, and all of them in a full sync, are read one by one.
-  const whole = [...channels.keys()].filter((slug) => full || !stored(slug));
+  // Channels that are new to us or have an old kind of list, and all of them in a full sync, are read one by one.
+  const whole = [...channels.keys()].filter((slug) => full || !usable(slug));
   const old = [...channels.keys()].filter(
-    (slug) => !full && stored(slug) && now - stored(slug)!.fetchedAt >= EPISODES_MS,
+    (slug) => !full && usable(slug) && now - stored(slug)!.fetchedAt >= EPISODES_MS,
   );
   const { since, alone } = planCatchUp(Object.fromEntries(old.map((slug) => [slug, stored(slug)!.fetchedAt])), now);
 
@@ -240,7 +290,10 @@ async function refreshClips(
       const fresh = await readNewClips(get, since);
       // As of when it was asked for, so a clip published meanwhile is still new next time.
       await browser.storage.local.set(
-        Object.fromEntries(together.map((slug) => [keyOf(slug), withNewClips(stored(slug)!, fresh.get(slug), now)])),
+        Object.fromEntries(together.map((slug) => {
+          const old = stored(slug)!;
+          return [keyOf(slug), withFirstSeen(withNewClips(old, fresh.get(slug), now), old)];
+        })),
       );
       log('read new clips of', together.length, 'channels in one list');
     } catch (e) {
@@ -252,9 +305,9 @@ async function refreshClips(
     const channel = channels.get(slug)!;
     setBusy('nebula', `Reading ${channel.title}’s clips on Nebula…`);
     try {
-      await browser.storage.local.set({
-        [keyOf(slug)]: await readChannel(get, channel, full ? [] : stored(slug)?.items),
-      });
+      const old = stored(slug);
+      const next = await readChannel(get, channel, full || !usable(slug) ? [] : old?.items);
+      await browser.storage.local.set({ [keyOf(slug)]: withFirstSeen(next, old) });
     } catch (e) {
       failed++;
       log('could not read', slug, e);

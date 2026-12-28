@@ -3,6 +3,7 @@
 import type { StoredVideo } from './messages.ts';
 import type { NebulaMatches } from './nebula.ts';
 import { isoDate } from './dates.ts';
+import { nebulaThumb } from './nebulafetch.ts';
 import { placeNebulaPlays } from './storage.ts';
 
 /** One clip in your Nebula history, stored under "nebulaHistory" by its slug. */
@@ -28,7 +29,8 @@ export const nebulaOnlyId = (slug: string): string => PREFIX + slug;
 export const nebulaOnlySlug = (videoId: string): string | undefined =>
   videoId.startsWith(PREFIX) ? videoId.slice(PREFIX.length) : undefined;
 
-function clock(seconds: number): string {
+/** 754 → "12:34" */
+export function clock(seconds: number): string {
   const s = Math.round(seconds);
   const two = (n: number) => String(n).padStart(2, '0');
   const h = Math.floor(s / 3600);
@@ -80,8 +82,7 @@ export function toPlay(e: NebulaHistoryItem | undefined, progress: NebulaProgres
     duration: e.duration || undefined,
     channelSlug: e.channel_slug || undefined,
     channelName: e.channel_title || undefined,
-    thumbnail:
-      typeof src === 'string' && src.startsWith('https://') ? `${src.split('?')[0]}?format=jpeg&width=400` : undefined,
+    thumbnail: nebulaThumb(src),
   };
 }
 

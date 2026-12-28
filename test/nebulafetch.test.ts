@@ -7,6 +7,7 @@ import {
   planCatchUp,
   readChannel,
   readNewClips,
+  withFirstSeen,
   withNewClips,
   type NebulaItem,
 } from '../src/nebulafetch.ts';
@@ -151,4 +152,28 @@ test('one channel: reads everything the first time, later only up to what it kno
   const later = pages([clip('n0', 0), clip('n1', 1)], [clip('n2', 200)]);
   assert.deepEqual((await readChannel(later.get, channel, all.items)).items.map((e) => e.slug), ['n0', 'n1', 'n2']);
   assert.equal(later.asked.length, 1);
+});
+
+test('reads the preview image, and whether Nebula calls a clip its own', async () => {
+  const src = 'https://images.nebula.tv/abc?width=9';
+  const get = pages([
+    { ...clip('p', 1), images: { thumbnail: { src } }, attributes: ['free_sample_eligible', 'is_nebula_plus'] },
+    { ...clip('f', 2), attributes: ['is_nebula_first'] },
+  ]).get;
+  const { items } = await readChannel(get, { id: 'video_channel:1', slug: 'a', title: 'A' });
+  assert.equal(items[0].thumbnail, 'https://images.nebula.tv/abc?format=jpeg&width=400');
+  assert.equal(items[0].exclusive, true);
+  assert.equal(items[1].exclusive, undefined);
+});
+
+test('remembers when a clip turned up, but not for the first list of a channel', () => {
+  const list = (fetchedAt: number, ...slugs: string[]) => ({
+    fetchedAt,
+    items: slugs.map((slug) => ({ slug, title: slug })),
+  });
+  const first = withFirstSeen(list(1, 'a'), undefined);
+  assert.deepEqual(first.items, [{ slug: 'a', title: 'a' }]);
+  const second = withFirstSeen(list(2, 'b', 'a'), first);
+  const third = withFirstSeen(list(3, 'c', 'b', 'a'), second);
+  assert.deepEqual(third.items.map((e) => e.firstSeenAt), [3, 2, undefined]);
 });

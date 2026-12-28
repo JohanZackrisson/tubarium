@@ -67,6 +67,8 @@ const CHECKS: Record<string, Check> = {
   nebulaMatches: (v) =>
     isObject(v) && mapOf(isText)(v.channels) && mapOf((c) => isObject(c) && isText(c.slug))(v.clips),
   nebulaOverrides: mapOf((v) => v === null || isText(v)),
+  nebulaPairs: mapOf((v) => v === null || isText(v)),
+  nebulaOnly: mapOf(listOf((c) => isObject(c) && isText(c.slug) && isText(c.title))),
   nebulaHistory: isRead((v) =>
     mapOf((p) => isObject(p) && isText(p.slug) && isText(p.title) && isNumber(p.at))(v.plays),
   ),
@@ -75,7 +77,7 @@ const CHECKS: Record<string, Check> = {
  * Lists that are read again from YouTube or Nebula when missing.
  * A bad one is left out instead of refusing the file.
  */
-const CACHES = ['subsFeed', 'discoverRelated', 'nebula', 'nebulaMatches'];
+const CACHES = ['subsFeed', 'discoverRelated', 'nebula', 'nebulaMatches', 'nebulaOnly'];
 const isCache = (key: string) =>
   CACHES.includes(key) || key.startsWith('channel:') || key.startsWith('nebulaEpisodes:');
 const isEpisode: Check = (v) => isObject(v) && isText(v.slug) && isText(v.title);

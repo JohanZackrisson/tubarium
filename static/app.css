@@ -419,6 +419,7 @@ body.shift-held .tag-row.tag:not(.on):hover .plus { display: inline; }
 .tag.nebula { border-color: transparent; background: #dff3f6; color: #0b5563; }
 @media (prefers-color-scheme: dark) { .tag.nebula { background: #12343b; color: #8fdcea; } }
 .nebula-pick { width: 260px; }
+.same-clip { margin-top: 6px; max-width: 100%; }
 
 /* Loading indicator: a moving bar under the header and a label in the corner, visible wherever you've scrolled. */
 #busyBar { position: absolute; left: 0; right: 0; bottom: -2px; height: 3px; overflow: hidden; }

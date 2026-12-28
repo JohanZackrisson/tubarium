@@ -1,7 +1,7 @@
 // Asks Nebula for its lists without asking too often: new clips of all channels come in
 // one list, and when Nebula says to slow down, the request waits and is sent again.
 // Nothing here uses browser APIs except fetch, so it's unit-tested in Node.
-import type { NebulaChannel, NebulaEpisode, NebulaEpisodes } from './nebula.ts';
+import { EPISODES_VERSION, type NebulaChannel, type NebulaEpisode, type NebulaEpisodes } from './nebula.ts';
 
 export const API = 'https://content.api.nebula.app';
 const DAY = 24 * 60 * 60 * 1000;
@@ -76,6 +76,8 @@ export interface NebulaItem {
   /** Clips only. */
   channel_slug?: string;
   channel_slugs?: string[];
+  images?: { thumbnail?: { src?: string } };
+  attributes?: string[];
 }
 
 interface Page {
@@ -120,6 +122,17 @@ export function nebulaReader(
   };
 }
 
+/** An address for a small version of one of Nebula's images. */
+export function nebulaThumb(src: unknown): string | undefined {
+  if (typeof src !== 'string' || !src.startsWith('https://')) {
+    return undefined;
+  }
+  return `${src.split('?')[0]}?format=jpeg&width=400`;
+}
+
+/** How Nebula marks what's not on YouTube. Its "is_nebula_first" stays on after the clip has come to YouTube. */
+const EXCLUSIVE = ['is_nebula_original', 'is_nebula_plus'];
+
 function toEpisode(e: NebulaItem | undefined): NebulaEpisode | undefined {
   if (!e?.slug || !e.title) {
     return undefined;
@@ -129,6 +142,8 @@ function toEpisode(e: NebulaItem | undefined): NebulaEpisode | undefined {
     title: e.title,
     duration: e.duration || undefined,
     publishedAt: Date.parse(e.published_at ?? '') || undefined,
+    thumbnail: nebulaThumb(e.images?.thumbnail?.src),
+    exclusive: e.attributes?.some((a) => EXCLUSIVE.includes(a)) || undefined,
   };
 }
 
@@ -185,7 +200,7 @@ export async function readChannel(
     }
     url = page.next;
   }
-  return { fetchedAt, items: merge(fresh, known) };
+  return { v: EPISODES_VERSION, fetchedAt, items: merge(fresh, known) };
 }
 
 /**
@@ -249,5 +264,21 @@ export function withNewClips(
   fresh: NebulaEpisode[] | undefined,
   fetchedAt: number,
 ): NebulaEpisodes {
-  return { fetchedAt, items: fresh?.length ? merge(fresh, old.items) : old.items };
+  return { v: old.v, fetchedAt, items: fresh?.length ? merge(fresh, old.items) : old.items };
+}
+
+/** Remembers when each clip turned up. In a channel's first list nothing is new. */
+export function withFirstSeen(next: NebulaEpisodes, old: NebulaEpisodes | undefined): NebulaEpisodes {
+  if (!old) {
+    return next;
+  }
+  const before = new Map(old.items.map((e) => [e.slug, e]));
+  return {
+    ...next,
+    items: next.items.map((e) => {
+      const prev = before.get(e.slug);
+      const firstSeenAt = prev ? prev.firstSeenAt : next.fetchedAt;
+      return firstSeenAt ? { ...e, firstSeenAt } : e;
+    }),
+  };
 }

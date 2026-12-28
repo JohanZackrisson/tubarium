@@ -67,7 +67,7 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (
     Object.keys(changes).some(
       (k) =>
-        ['subscriptions', 'subsFeed', 'discoverRelated', 'likes', 'nebulaOverrides'].includes(k) ||
+        ['subscriptions', 'subsFeed', 'discoverRelated', 'likes', 'nebulaOverrides', 'nebulaPairs'].includes(k) ||
         k.startsWith('channel:'),
     )
   ) {
