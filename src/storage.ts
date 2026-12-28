@@ -29,19 +29,13 @@ export async function mergeBatch(
     if (!prev) {
       added++;
     }
-    // A play we recorded ourselves is more precise than the history page's day,
-    // unless the history page shows a later day (a rewatch somewhere else).
+    // The last day wins: the page can list a clip under an older day too, or have a day header we can't read.
     const recordedDay = prev?.watchedAt ? isoDate(new Date(prev.watchedAt)) : undefined;
-    const watchedDate =
-      recordedDay && (!item.watchedDate || recordedDay >= item.watchedDate) ? recordedDay : item.watchedDate;
-    // Keep progress we measured ourselves since the last sync; otherwise YouTube's figure wins.
-    // YouTube doesn't know how far you got on Nebula, so its lower figure doesn't count then.
-    const localNewer = prev?.progressAt && (prev.progressAt > (prev.lastSeenAt ?? 0)
-      || (prev.watchedOn === 'nebula' && (prev.progressPercent ?? 0) > (item.progressPercent ?? 0)));
+    const watchedDate = latestDay(recordedDay, prev?.watchedDate, item.watchedDate);
     videos[item.videoId] = {
       ...prev,
       ...stripUndefined(item),
-      ...(localNewer ? { progressPercent: prev.progressPercent } : {}),
+      progressPercent: furthest(prev?.progressPercent, item.progressPercent),
       watchedDate,
       firstSyncedAt: prev?.firstSyncedAt ?? now,
       lastSeenAt: now,
@@ -53,12 +47,24 @@ export async function mergeBatch(
   return added;
 }
 
+/** The latest of some YYYY-MM-DD days. */
+function latestDay(...days: (string | undefined)[]): string | undefined {
+  return days.filter((d) => d !== undefined).sort().at(-1);
+}
+
+/** The furthest you've got in a clip, so opening a finished one again doesn't make it unfinished. */
+function furthest(a: number | undefined, b: number | undefined): number | undefined {
+  return a === undefined || b === undefined ? (a ?? b) : Math.max(a, b);
+}
+
+/** Whether your last play was on Nebula: a later day means you've played it on YouTube since. */
+export function lastPlayedOnNebula(v: StoredVideo | undefined): boolean {
+  return v?.watchedOn === 'nebula' && !!v.watchedAt && isoDate(new Date(v.watchedAt)) === v.watchedDate;
+}
+
 /** YouTube's history doesn't list plays on Nebula, so put those back where their time belongs. */
 export function placeNebulaPlays(order: string[], videos: Record<string, StoredVideo>): string[] {
-  const isNebula = (id: string) => {
-    const v = videos[id];
-    return v?.watchedOn === 'nebula' && !!v.watchedAt && isoDate(new Date(v.watchedAt)) === v.watchedDate;
-  };
+  const isNebula = (id: string) => lastPlayedOnNebula(videos[id]);
   const plays = order.filter(isNebula).sort((a, b) => videos[a].watchedAt! - videos[b].watchedAt!);
   if (!plays.length) {
     return order;
@@ -173,11 +179,11 @@ export async function markChannelVisited(channelId: string): Promise<void> {
   await browser.storage.local.set({ channelSeenAt: got });
 }
 
-/** Saves how far you've got in a video you're watching in this Firefox. */
+/** Saves how far you've got in a video you're watching in this Firefox, if that's further than before. */
 export async function recordProgress(videoId: string, percent: number): Promise<void> {
   const { videos } = await loadAll();
   const v = videos[videoId];
-  if (!v) {
+  if (!v || (v.progressPercent !== undefined && v.progressPercent >= percent)) {
     return;
   }
   v.progressPercent = percent;
