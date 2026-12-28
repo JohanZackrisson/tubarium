@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tubarium",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "A clean, personal view of your YouTube watch history.",
   "browser_specific_settings": {
     "gecko": {
