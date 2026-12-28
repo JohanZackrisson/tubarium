@@ -20,17 +20,24 @@ export function isMissingThumb(src: string, width: number, height: number): bool
 export function loadThumb(img: HTMLImageElement, sources: string[]): void {
   let at = 0;
   const show = () => {
-    if (at < sources.length) img.src = sources[at];
-    else img.removeAttribute('src');
+    if (at < sources.length) {
+      img.src = sources[at];
+    } else {
+      img.removeAttribute('src');
+    }
   };
   const next = () => {
-    if (at >= sources.length) return;
+    if (at >= sources.length) {
+      return;
+    }
     at++;
     show();
   };
   img.addEventListener('error', next);
   img.addEventListener('load', () => {
-    if (at < sources.length && isMissingThumb(sources[at], img.naturalWidth, img.naturalHeight)) next();
+    if (at < sources.length && isMissingThumb(sources[at], img.naturalWidth, img.naturalHeight)) {
+      next();
+    }
   });
   show();
 }

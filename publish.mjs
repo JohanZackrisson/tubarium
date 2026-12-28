@@ -24,7 +24,14 @@ const ADDON_ID = JSON.parse(readFileSync(join(root, 'static/manifest.json'), 'ut
 // ---------- Questions ----------
 
 let hidden = false;
-const screen = new Writable({ write: (chunk, _, done) => { if (!hidden) process.stdout.write(chunk); done(); } });
+const screen = new Writable({
+  write: (chunk, _, done) => {
+    if (!hidden) {
+      process.stdout.write(chunk);
+    }
+    done();
+  },
+});
 const input = createInterface({ input: process.stdin, output: screen, terminal: !!process.stdin.isTTY });
 input.on('SIGINT', () => { console.log('\n\nStopped. Nothing was uploaded.'); process.exit(130); });
 const lines = input[Symbol.asyncIterator]();
@@ -34,15 +41,21 @@ async function ask(question, secret = false) {
   hidden = secret;
   const { value, done } = await lines.next();
   hidden = false;
-  if (secret) console.log();
-  if (done) throw new Error('No answer was given.');
+  if (secret) {
+    console.log();
+  }
+  if (done) {
+    throw new Error('No answer was given.');
+  }
   return value.trim();
 }
 
 // ---------- Keys ----------
 
 function savedKeys() {
-  if (process.platform !== 'darwin') return;
+  if (process.platform !== 'darwin') {
+    return;
+  }
   try {
     const saved = execFileSync('security', ['find-generic-password', ...KEYCHAIN, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     const [key, secret] = saved.trim().split(' ');
@@ -53,7 +66,9 @@ function savedKeys() {
 }
 
 function saveKeys({ key, secret }) {
-  if (process.platform !== 'darwin') return;
+  if (process.platform !== 'darwin') {
+    return;
+  }
   // Through stdin, because other programs can see a command's arguments.
   const command = ['add-generic-password', '-U', ...KEYCHAIN, '-w', `${key} ${secret}`].map((a) => `"${a}"`).join(' ');
   spawnSync('security', ['-i'], { input: `${command}\n`, stdio: ['pipe', 'ignore', 'ignore'] });
@@ -67,20 +82,28 @@ async function signIn() {
   if (WEB_EXT_API_KEY && WEB_EXT_API_SECRET) {
     const keys = { key: WEB_EXT_API_KEY, secret: WEB_EXT_API_SECRET };
     const versions = await mozillaVersions(keys);
-    if (!versions) throw new Error('Mozilla refused the keys in WEB_EXT_API_KEY and WEB_EXT_API_SECRET.');
+    if (!versions) {
+      throw new Error('Mozilla refused the keys in WEB_EXT_API_KEY and WEB_EXT_API_SECRET.');
+    }
     return { keys, versions };
   }
   const saved = savedKeys();
   if (saved) {
     const versions = await mozillaVersions(saved);
-    if (versions) return { keys: saved, versions };
+    if (versions) {
+      return { keys: saved, versions };
+    }
     console.log('Mozilla no longer accepts the keys in your Keychain.');
   }
   console.log(`Mozilla's API keys are needed. Get them at ${KEY_PAGE}\nNothing shows while you paste.`);
   const keys = { key: await ask('JWT issuer: ', true), secret: await ask('JWT secret: ', true) };
-  if (!/^[\w:.-]+$/.test(keys.key) || !/^[\w.-]+$/.test(keys.secret)) throw new Error("Those don't look like Mozilla's API keys.");
+  if (!/^[\w:.-]+$/.test(keys.key) || !/^[\w.-]+$/.test(keys.secret)) {
+    throw new Error("Those don't look like Mozilla's API keys.");
+  }
   const versions = await mozillaVersions(keys);
-  if (!versions) throw new Error('Mozilla refused those keys.');
+  if (!versions) {
+    throw new Error('Mozilla refused those keys.');
+  }
   saveKeys(keys);
   return { keys, versions };
 }
@@ -99,17 +122,27 @@ async function mozillaVersions(keys) {
   const found = [];
   let url = new URL(`addons/addon/${encodeURIComponent(ADDON_ID)}/versions/?filter=all_with_unlisted&page_size=50`, API).href;
   while (url) {
-    if (new URL(url).origin !== new URL(API).origin) throw new Error('Unexpected address from Mozilla.');
+    if (new URL(url).origin !== new URL(API).origin) {
+      throw new Error('Unexpected address from Mozilla.');
+    }
     let res;
     try {
       res = await fetch(url, { headers: { Authorization: `JWT ${token(keys)}` } });
     } catch (e) {
-      throw new Error(`Couldn't reach Mozilla's site (${e.cause?.code ?? e.message}).`);
+      throw new Error(`Couldn't reach Mozilla's site (${e.cause?.code ?? e.message}).`, { cause: e });
     }
-    if (res.status === 401) return undefined;
-    if (res.status === 403) throw new Error(`These keys belong to a Mozilla account that doesn't own Tubarium (${ADDON_ID}).`);
-    if (res.status === 404) throw new Error(`Mozilla doesn't have Tubarium (${ADDON_ID}) yet. Submit the first version at ${HUB}, using the files from npm run release.`);
-    if (!res.ok) throw new Error(`Mozilla's site answered ${res.status}. Try again later.`);
+    if (res.status === 401) {
+      return undefined;
+    }
+    if (res.status === 403) {
+      throw new Error(`These keys belong to a Mozilla account that doesn't own Tubarium (${ADDON_ID}).`);
+    }
+    if (res.status === 404) {
+      throw new Error(`Mozilla doesn't have Tubarium (${ADDON_ID}) yet. Submit the first version at ${HUB}, using the files from npm run release.`);
+    }
+    if (!res.ok) {
+      throw new Error(`Mozilla's site answered ${res.status}. Try again later.`);
+    }
     const page = await res.json();
     found.push(...page.results.map((v) => v.version));
     url = page.next;
@@ -121,18 +154,28 @@ async function mozillaVersions(keys) {
 
 async function publish() {
   const wants = process.argv.slice(2);
-  if (wants.length > 1) throw new Error(`Expected one version, got: ${wants.join(' ')}`);
+  if (wants.length > 1) {
+    throw new Error(`Expected one version, got: ${wants.join(' ')}`);
+  }
   const webExt = join(root, 'node_modules/web-ext/bin/web-ext.js');
-  if (!existsSync(webExt)) throw new Error('The build tools are missing. Run npm ci first.');
+  if (!existsSync(webExt)) {
+    throw new Error('The build tools are missing. Run npm ci first.');
+  }
 
   const current = currentVersion();
-  if (wants[0]) nextVersion(current, wants[0]); // Complain about a typo before anything else.
+  if (wants[0]) {
+    nextVersion(current, wants[0]); // Complain about a typo before anything else.
+  }
   const { keys, versions } = await signIn();
   const version = nextVersion(current, wants[0] ?? (versions.includes(current) ? 'patch' : current));
-  if (versions.includes(version)) throw new Error(`Mozilla already has ${version}, and takes each version only once.`);
+  if (versions.includes(version)) {
+    throw new Error(`Mozilla already has ${version}, and takes each version only once.`);
+  }
 
   const built = spawnSync(process.execPath, ['release.mjs', version, '--for-publish'], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] });
-  if (built.status !== 0) throw new Error('The new version could not be built; see above.');
+  if (built.status !== 0) {
+    throw new Error('The new version could not be built; see above.');
+  }
 
   const answer = await ask(`\nUpload Tubarium ${version} to Mozilla, for everyone to install? [y/N] `);
   if (!/^y(es)?$/i.test(answer)) {
@@ -147,7 +190,9 @@ async function publish() {
   ], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, WEB_EXT_API_KEY: keys.key, WEB_EXT_API_SECRET: keys.secret } });
   if (sent.status !== 0) {
     const now = await mozillaVersions(keys).catch(() => undefined);
-    if (now?.includes(version)) throw new Error(`Mozilla has ${version}, but the source code didn't get there. Open that version at ${HUB} and upload ${source}.`);
+    if (now?.includes(version)) {
+      throw new Error(`Mozilla has ${version}, but the source code didn't get there. Open that version at ${HUB} and upload ${source}.`);
+    }
     throw new Error(`The upload failed; see above. ${now ? `Mozilla doesn't have ${version}, so you can run this again.` : `Check at ${HUB} whether ${version} is there.`}`);
   }
 

@@ -7,11 +7,17 @@ const DAY = 86_400_000;
 
 /** "1.3M views", "1,234 views", "12K", "1,3 mn visningar", "12 tn visningar" → a number. */
 export function parseViews(text: string | undefined): number | undefined {
-  if (!text) return undefined;
+  if (!text) {
+    return undefined;
+  }
   const t = text.toLowerCase().replace(/\u00a0/g, ' ');
-  if (/no views|inga visningar/.test(t)) return 0;
+  if (/no views|inga visningar/.test(t)) {
+    return 0;
+  }
   const m = t.match(/(\d[\d.,\s]*)\s*(k|m|b|tn|mn|md|mdr)?\b/);
-  if (!m) return undefined;
+  if (!m) {
+    return undefined;
+  }
   const raw = m[1].trim().replace(/\s/g, '');
   const unit = m[2];
   let n: number;
@@ -22,13 +28,17 @@ export function parseViews(text: string | undefined): number | undefined {
     // Without one, separators group thousands: "1,234,567" or "1.234.567".
     n = Number(raw.replace(/[.,]/g, ''));
   }
-  if (!Number.isFinite(n)) return undefined;
+  if (!Number.isFinite(n)) {
+    return undefined;
+  }
   const mult = unit === 'k' || unit === 'tn' ? 1e3 : unit === 'm' || unit === 'mn' ? 1e6 : unit === 'b' || unit === 'md' || unit === 'mdr' ? 1e9 : 1;
   return Math.round(n * mult);
 }
 
 function median(xs: number[]): number | undefined {
-  if (!xs.length) return undefined;
+  if (!xs.length) {
+    return undefined;
+  }
   const s = [...xs].sort((a, b) => a - b);
   const mid = s.length >> 1;
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
@@ -55,21 +65,33 @@ export function channelTastes(
   const acc = new Map<string, { watched: number; withProgress: number; finished: number }>();
   for (const v of Object.values(videos)) {
     const key = channelOf(v);
-    if (!key) continue;
+    if (!key) {
+      continue;
+    }
     const a = acc.get(key) ?? { watched: 0, withProgress: 0, finished: 0 };
     a.watched++;
     if (v.progressPercent !== undefined) {
       a.withProgress++;
-      if (v.progressPercent >= 90) a.finished++;
+      if (v.progressPercent >= 90) {
+        a.finished++;
+      }
     }
     acc.set(key, a);
   }
   const out = new Map<string, ChannelTaste>();
-  for (const [key, a] of acc) out.set(key, { rating: ratings[key], watched: a.watched, finishRate: a.withProgress >= 3 ? a.finished / a.withProgress : undefined });
-  for (const [key, rating] of Object.entries(ratings)) if (!out.has(key)) out.set(key, { rating, watched: 0 });
+  for (const [key, a] of acc) {
+    out.set(key, { rating: ratings[key], watched: a.watched, finishRate: a.withProgress >= 3 ? a.finished / a.withProgress : undefined });
+  }
+  for (const [key, rating] of Object.entries(ratings)) {
+    if (!out.has(key)) {
+      out.set(key, { rating, watched: 0 });
+    }
+  }
   for (const v of liked) {
     const key = channelOf(v as StoredVideo);
-    if (!key) continue;
+    if (!key) {
+      continue;
+    }
     const t = out.get(key) ?? { rating: ratings[key], watched: 0 };
     t.liked = (t.liked ?? 0) + 1;
     out.set(key, t);
@@ -79,12 +101,20 @@ export function channelTastes(
 
 /** -1 … +2: stars count most; likes and finishing a channel's videos count some; watching many counts a little. */
 export function tasteBoost(t: ChannelTaste | undefined): number {
-  if (!t) return 0;
+  if (!t) {
+    return 0;
+  }
   let b = 0;
-  if (t.rating) b += (t.rating - 3) * 0.4; // -0.8 … +0.8
-  if (t.finishRate !== undefined) b += (t.finishRate - 0.5) * 0.8; // -0.4 … +0.4
+  if (t.rating) {
+    b += (t.rating - 3) * 0.4; // -0.8 … +0.8
+  }
+  if (t.finishRate !== undefined) {
+    b += (t.finishRate - 0.5) * 0.8; // -0.4 … +0.4
+  }
   b += Math.min(0.3, Math.log10(1 + t.watched) * 0.15);
-  if (t.liked) b += Math.min(0.5, 0.2 + t.liked * 0.1);
+  if (t.liked) {
+    b += Math.min(0.5, 0.2 + t.liked * 0.1);
+  }
   return b;
 }
 
@@ -124,16 +154,24 @@ export function missedHits(
       .map((u) => parseViews(u.viewCountText))
       .filter((n): n is number => n !== undefined && n > 0);
     const base = median(settled);
-    if (!base || settled.length < 5) continue;
+    if (!base || settled.length < 5) {
+      continue;
+    }
     const taste = tastes.get(key);
     for (const u of pool) {
-      if (isSeen(u)) continue;
+      if (isSeen(u)) {
+        continue;
+      }
       const views = parseViews(u.viewCountText);
-      if (!views) continue;
+      if (!views) {
+        continue;
+      }
       const ageDays = u.publishedAt ? Math.max(0.5, (now - u.publishedAt) / DAY) : 14;
       const typical = base * Math.min(1, Math.sqrt(ageDays / 14));
       const ratio = views / typical;
-      if (ratio < minRatio) continue;
+      if (ratio < minRatio) {
+        continue;
+      }
       out.push({ video: u, channelKey: key, views, typical, ratio, score: Math.log2(ratio) + tasteBoost(taste) });
     }
   }
@@ -181,7 +219,7 @@ export function pickSeeds(
   const extra = liked
     .filter((v) => !v.isShort && !inFinished.has(v.videoId) && (!videos[v.videoId] || !!videos[v.videoId].title))
     .slice(0, 100)
-    .map((v) => ({ ...v, firstSyncedAt: 0, lastSeenAt: 0 }) as StoredVideo);
+    .map((v) => ({ ...v, firstSyncedAt: 0, lastSeenAt: 0 }));
   const pool = [...finished, ...extra];
   const scored = pool.map((v, i) => {
     const t = tastes.get(channelOf(v) ?? '');
@@ -193,13 +231,19 @@ export function pickSeeds(
   const perChannel = new Map<string, number>();
   const out: StoredVideo[] = [];
   for (const { v, score } of scored) {
-    if (score === -Infinity) continue;
+    if (score === -Infinity) {
+      continue;
+    }
     const key = channelOf(v) ?? v.videoId;
     const n = perChannel.get(key) ?? 0;
-    if (n >= 2) continue;
+    if (n >= 2) {
+      continue;
+    }
     perChannel.set(key, n + 1);
     out.push(v);
-    if (out.length >= limit) break;
+    if (out.length >= limit) {
+      break;
+    }
   }
   return out;
 }
@@ -222,10 +266,16 @@ export function rankRelated(
     const w = Math.max(0.3, 1 + tasteBoost(tastes.get(set.seed.channelKey ?? ''))) * (set.seed.liked ? 1.5 : 1);
     const seenHere = new Set<string>();
     for (const it of set.items) {
-      if (seenHere.has(it.videoId) || it.videoId === set.seed.videoId) continue;
+      if (seenHere.has(it.videoId) || it.videoId === set.seed.videoId) {
+        continue;
+      }
       seenHere.add(it.videoId);
-      if (!opts.includeShorts && it.isShort) continue;
-      if (isSeen(it)) continue;
+      if (!opts.includeShorts && it.isShort) {
+        continue;
+      }
+      if (isSeen(it)) {
+        continue;
+      }
       const p = picks.get(it.videoId) ?? {
         video: it,
         because: [],
@@ -242,7 +292,9 @@ export function rankRelated(
   const out: RelatedPick[] = [];
   for (const p of picks.values()) {
     const t = p.video.channelId ? tastes.get(p.video.channelId) : undefined;
-    if (t?.rating !== undefined && t.rating <= 2) continue;
+    if (t?.rating !== undefined && t.rating <= 2) {
+      continue;
+    }
     const views = parseViews(p.video.viewCountText) ?? 0;
     p.score = p.votes + tasteBoost(t) * 0.5 + Math.log10(1 + views) * 0.05;
     p.because = p.seedWeights.sort((a, b) => b.w - a.w).map((s) => s.title);

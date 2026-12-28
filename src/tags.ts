@@ -18,7 +18,9 @@ export function cleanTagName(name: string): string {
 
 export function createTag(s: TagState, name: string): TagState {
   const tag = cleanTagName(name);
-  if (!tag || s.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) return s;
+  if (!tag || s.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+    return s;
+  }
   return { ...s, tags: sortTags([...s.tags, tag]) };
 }
 
@@ -34,17 +36,24 @@ export function deleteTag(s: TagState, tag: string): TagState {
 export function tagChannel(s: TagState, channel: string, tag: string): TagState {
   const withTag = createTag(s, tag);
   const name = withTag.tags.find((t) => t.toLowerCase() === cleanTagName(tag).toLowerCase());
-  if (!name) return s;
+  if (!name) {
+    return s;
+  }
   const current = withTag.channelTags[channel] ?? [];
-  if (current.includes(name)) return withTag;
+  if (current.includes(name)) {
+    return withTag;
+  }
   return { ...withTag, channelTags: { ...withTag.channelTags, [channel]: sortTags([...current, name]) } };
 }
 
 export function untagChannel(s: TagState, channel: string, tag: string): TagState {
   const rest = (s.channelTags[channel] ?? []).filter((t) => t !== tag);
   const channelTags = { ...s.channelTags };
-  if (rest.length) channelTags[channel] = rest;
-  else delete channelTags[channel];
+  if (rest.length) {
+    channelTags[channel] = rest;
+  } else {
+    delete channelTags[channel];
+  }
   return pruneUnused({ ...s, channelTags });
 }
 
@@ -56,7 +65,11 @@ export function pruneUnused(s: TagState): TagState {
 
 export function tagCounts(s: TagState): Map<string, number> {
   const counts = new Map(s.tags.map((t) => [t, 0]));
-  for (const ts of Object.values(s.channelTags)) for (const t of ts) counts.set(t, (counts.get(t) ?? 0) + 1);
+  for (const ts of Object.values(s.channelTags)) {
+    for (const t of ts) {
+      counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+  }
   return counts;
 }
 
@@ -87,7 +100,9 @@ export function groupTags(tags: string[]): TagGroup[] {
     const name = i > 0 ? tag.slice(0, i).trim() : undefined;
     const label = i > 0 ? tag.slice(i + 1).trim() || tag : tag;
     const key = name?.toLowerCase();
-    if (!groups.has(key)) groups.set(key, { name, tags: [] });
+    if (!groups.has(key)) {
+      groups.set(key, { name, tags: [] });
+    }
     groups.get(key)!.tags.push({ tag, label });
   }
   const list = [...groups.values()];
@@ -114,7 +129,9 @@ export function tagLabel(tag: string): string {
 export function suggestTags(all: string[], typed: string, exclude: string[] = [], limit = 8): string[] {
   const q = typed.trim().toLowerCase();
   const pool = sortTags(all).filter((t) => !exclude.includes(t));
-  if (!q) return pool.slice(0, limit);
+  if (!q) {
+    return pool.slice(0, limit);
+  }
   const starts = pool.filter((t) => tagLabel(t).toLowerCase().startsWith(q) || t.toLowerCase().startsWith(q));
   const contains = pool.filter((t) => !starts.includes(t) && t.toLowerCase().includes(q));
   return [...starts, ...contains].slice(0, limit);

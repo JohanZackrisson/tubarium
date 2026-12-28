@@ -29,24 +29,34 @@ function player(): HTMLVideoElement | undefined {
 function sendProgress(): void {
   const slug = currentSlug();
   const video = player();
-  if (!slug || slug !== counted || !video) return;
+  if (!slug || slug !== counted || !video) {
+    return;
+  }
   const percent = Math.round((video.currentTime / video.duration) * 100);
-  if (percent === lastPercent) return;
+  if (percent === lastPercent) {
+    return;
+  }
   lastPercent = percent;
   send({ type: 'nebulaProgress', slug, percent, duration: video.duration });
 }
 
 document.addEventListener('playing', () => {
   const slug = currentSlug();
-  if (!slug || slug === counted || slug === pending?.slug) return;
-  if (pending) clearTimeout(pending.timer);
+  if (!slug || slug === counted || slug === pending?.slug) {
+    return;
+  }
+  if (pending) {
+    clearTimeout(pending.timer);
+  }
   const at = Date.now();
   pending = {
     slug,
     timer: window.setTimeout(() => {
       pending = undefined;
       const video = player();
-      if (currentSlug() !== slug || !video || video.paused) return;
+      if (currentSlug() !== slug || !video || video.paused) {
+        return;
+      }
       counted = slug;
       lastPercent = undefined;
       send({ type: 'nebulaWatched', slug, at, duration: video.duration });

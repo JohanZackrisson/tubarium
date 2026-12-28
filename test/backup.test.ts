@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backupFileName, describeData, makeBackup, parseBackup } from '../src/backup.ts';
+import { backupFileName, describeData, makeBackup, parseBackup, type Stored } from '../src/backup.ts';
 
 const clip = { videoId: 'a', title: 'Å “quoted” 🐟', isShort: false };
 const stored = {
@@ -31,7 +31,7 @@ const stored = {
   'channel:UC1': { v: 2, channelId: 'UC1', fetchedAt: 1, items: [clip] },
   'nebulaEpisodes:one': { fetchedAt: 1, items: [{ slug: 'x', title: 'X' }] },
 };
-const file = (data: object, over = {}) => JSON.stringify({ ...makeBackup(data as any, '1', 7), ...over });
+const file = (data: Stored, over = {}) => JSON.stringify({ ...makeBackup(data, '1', 7), ...over });
 
 test('a saved backup restores exactly what was stored', () => {
   const b = parseBackup(file({ ...stored, devReopen: true }));
@@ -42,7 +42,9 @@ test('a saved backup restores exactly what was stored', () => {
 test('files that are not a usable backup are refused', () => {
   assert.throws(() => parseBackup(''), /damaged/);
   assert.throws(() => parseBackup(file(stored).slice(0, -20)), /damaged/);
-  for (const t of ['null', '[]', '{}', '{"app":"tubarium"}', file(stored, { app: 'other' })]) assert.throws(() => parseBackup(t), /isn’t a Tubarium backup/);
+  for (const t of ['null', '[]', '{}', '{"app":"tubarium"}', file(stored, { app: 'other' })]) {
+    assert.throws(() => parseBackup(t), /isn’t a Tubarium backup/);
+  }
   assert.throws(() => parseBackup(file(stored, { format: 2 })), /newer version/);
   assert.throws(() => parseBackup(file({})), /empty/);
 });
@@ -50,7 +52,9 @@ test('files that are not a usable backup are refused', () => {
 test('one unreadable value refuses the whole file and says which', () => {
   for (const [key, bad] of Object.entries({
     videos: { a: null }, order: 'a', channelRatings: { UC1: 9 }, channelTags: { UC1: 'x' }, likes: {},
-  })) assert.throws(() => parseBackup(file({ ...stored, [key]: bad })), new RegExp(`“${key}”`));
+  })) {
+    assert.throws(() => parseBackup(file({ ...stored, [key]: bad })), new RegExp(`“${key}”`));
+  }
 });
 
 test('an unreadable list that can be fetched again is left out', () => {

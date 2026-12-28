@@ -19,14 +19,18 @@ function broadcast(): void {
 
 /** Starts a task, or changes what it says it's doing. */
 export function setBusy(id: string, label: string): void {
-  if (tasks.get(id) === label) return;
+  if (tasks.get(id) === label) {
+    return;
+  }
   tasks.set(id, label);
   heartbeat ??= setInterval(broadcast, HEARTBEAT_MS);
   broadcast();
 }
 
 export function clearBusy(id: string): void {
-  if (!tasks.delete(id)) return;
+  if (!tasks.delete(id)) {
+    return;
+  }
   if (!tasks.size) {
     clearInterval(heartbeat);
     heartbeat = undefined;

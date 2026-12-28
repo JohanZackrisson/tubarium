@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { API, nebulaReader, patiently, planCatchUp, readChannel, readNewClips, withNewClips } from '../src/nebulafetch.ts';
+import { API, nebulaReader, patiently, planCatchUp, readChannel, readNewClips, withNewClips, type NebulaItem } from '../src/nebulafetch.ts';
 
 const DAY = 86_400_000;
 const NOW = Date.parse('2026-12-28T12:00:00Z');
@@ -9,12 +9,14 @@ const clip = (slug: string, days: number, channels = ['a']) =>
   ({ slug, title: `Title ${slug}`, duration: 600, published_at: new Date(ago(days)).toISOString(), channel_slug: channels[0], channel_slugs: channels });
 const answer = (body: unknown, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
 /** Serves the pages in turn and records the addresses asked for. */
-const pages = (...list: any[][]) => {
+const pages = (...list: NebulaItem[][]) => {
   const asked: string[] = [];
   const get = async (url: string) => {
     asked.push(url);
     const results = list[asked.length - 1];
-    if (!results) throw new Error('offline');
+    if (!results) {
+      throw new Error('offline');
+    }
     return { results, next: asked.length < list.length ? `${API}/next${asked.length}` : null };
   };
   return { get, asked };
@@ -41,9 +43,13 @@ test('gives up when the refusals go on, or the wait is very long', async () => {
 test('a long run stays under 30 requests a minute', async () => {
   let now = NOW;
   const at: number[] = [];
-  const get = nebulaReader(() => {}, { fetch: (async () => (at.push(now), answer({ results: [], next: null }))) as any, wait: async (ms) => void (now += ms), now: () => now });
-  for (let i = 0; i < 100; i++) await get(`${API}/x`);
-  for (const t of at) assert.ok(at.filter((u) => u >= t && u < t + 60_000).length <= 30);
+  const get = nebulaReader(() => {}, { fetch: async () => (at.push(now), answer({ results: [], next: null })), wait: async (ms) => void (now += ms), now: () => now });
+  for (let i = 0; i < 100; i++) {
+    await get(`${API}/x`);
+  }
+  for (const t of at) {
+    assert.ok(at.filter((u) => u >= t && u < t + 60_000).length <= 30);
+  }
   await assert.rejects(get('https://example.com/'), /Unexpected address/);
 });
 
@@ -71,7 +77,9 @@ test('stops at the right date even if Nebula ignores the filter, and fails rathe
   await readNewClips(ignored.get, ago(4));
   assert.equal(ignored.asked.length, 1);
   const half = async (url: string) => {
-    if (url.includes('next')) throw new Error('offline');
+    if (url.includes('next')) {
+      throw new Error('offline');
+    }
     return { results: [clip('n1', 1)], next: `${API}/next` };
   };
   await assert.rejects(readNewClips(half, ago(4)), /offline/);

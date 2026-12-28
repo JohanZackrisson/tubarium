@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { channelMatcher, matchClips, parseDuration, type Clip, type NebulaEpisode } from '../src/nebula.ts';
 import { applyPlays, toPlay, type NebulaPlay } from '../src/nebulahistory.ts';
+import type { StoredVideo } from '../src/messages.ts';
 import { placeNebulaPlays } from '../src/storage.ts';
 import { agoToTime } from '../src/dates.ts';
 
@@ -26,7 +27,9 @@ test('channels match by name, allowing for small differences', () => {
 });
 
 test('channels that only look alike do not match', () => {
-  for (const name of ['Tom Scott', 'Prince', 'TLDR News', 'Real Engineering Podcast', 'Official Channel', '']) assert.equal(find(name), undefined, name);
+  for (const name of ['Tom Scott', 'Prince', 'TLDR News', 'Real Engineering Podcast', 'Official Channel', '']) {
+    assert.equal(find(name), undefined, name);
+  }
 });
 
 test('durations', () => {
@@ -116,15 +119,18 @@ test('without a date, only near-identical titles match; Shorts never do', () => 
   assert.deepEqual([...m.keys()], ['a']);
 });
 
+/** Stored videos with only the fields a test needs. */
+const history = (videos: Record<string, Partial<StoredVideo>>) => videos as Record<string, StoredVideo>;
+
 test('clips watched on Nebula keep their place in the history when YouTube syncs', () => {
   const at = (h: number) => new Date(2026, 11, 26, h).getTime();
-  const videos: any = {
+  const videos = history({
     y1: { videoId: 'y1', watchedDate: '2026-12-26', watchedAt: at(20) },
     y2: { videoId: 'y2', watchedDate: '2026-12-26', watchedAt: at(10) },
     y3: { videoId: 'y3', watchedDate: '2026-12-25' },
     n1: { videoId: 'n1', watchedDate: '2026-12-26', watchedAt: at(15), watchedOn: 'nebula' },
     n2: { videoId: 'n2', watchedDate: '2026-12-26', watchedAt: at(21), watchedOn: 'nebula' },
-  };
+  });
   assert.deepEqual(placeNebulaPlays(['y1', 'y2', 'y3', 'n2', 'n1'], videos), ['n2', 'y1', 'n1', 'y2', 'y3']);
 });
 
@@ -132,11 +138,11 @@ const play = (slug: string, at: number, percent: number, extra = {}): NebulaPlay
 const day = (d: number, h = 12) => new Date(2026, 11, d, h).getTime();
 
 test('Nebula history merges into the YouTube history, once', () => {
-  const videos: any = {
+  const videos = history({
     a: { videoId: 'a', title: 'A', watchedDate: '2026-12-20', progressPercent: 10 },
     b: { videoId: 'b', title: 'B', watchedDate: '2026-12-10', progressPercent: 95 },
     c: { videoId: 'c', title: 'C', watchedDate: '2026-12-01' },
-  };
+  });
   const plays = [play('na', day(15), 100), play('nb', day(22), 40), play('only', day(5), 50), play('unseen', day(18), 30), play('nc', day(1), 20)];
   const matches = { channels: { UCw: 'wendover' }, clips: { a: { slug: 'na', title: '' }, b: { slug: 'nb', title: '' }, c: { slug: 'nc', title: '' }, d: { slug: 'unseen', title: '' } } };
   const r = applyPlays(videos, ['a', 'b', 'c'], plays, matches, 1)!;
@@ -160,7 +166,7 @@ test('Nebula history merges into the YouTube history, once', () => {
 });
 
 test('a viewing recorded live and then read from Nebula stays one viewing', () => {
-  const v: any = { a: { videoId: 'a', watchedAt: day(20, 12), watchedDate: '2026-12-20', watchedOn: 'nebula', progressPercent: 80 } };
+  const v = history({ a: { videoId: 'a', watchedAt: day(20, 12), watchedDate: '2026-12-20', watchedOn: 'nebula', progressPercent: 80 } });
   const m = { channels: {}, clips: { a: { slug: 'na', title: '' } } };
   assert.equal(applyPlays(v, ['a'], [play('na', day(20, 12) + 500_000, 80)], m, 1), undefined);
   assert.equal(applyPlays(v, ['a'], [play('na', day(20, 18), 80)], m, 1)!.videos.a.watchedAt, day(20, 18));

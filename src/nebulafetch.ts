@@ -31,16 +31,35 @@ async function askedToWait(res: Response): Promise<number> {
 export async function patiently(send: () => Promise<Response>, onWait: (ms: number) => void = () => {}, wait = sleep): Promise<Response> {
   for (let n = 1; ; n++) {
     const res = await send();
-    if (res.status !== 429 || n >= MAX_TRIES) return res;
+    if (res.status !== 429 || n >= MAX_TRIES) {
+      return res;
+    }
     const ms = await askedToWait(res);
-    if (ms > MAX_WAIT_MS) return res;
+    if (ms > MAX_WAIT_MS) {
+      return res;
+    }
     onWait(ms);
     await wait(ms);
   }
 }
 
+/** What Nebula's lists of channels and clips hold, as far as it's used here. */
+export interface NebulaItem {
+  id?: string;
+  slug?: string;
+  title?: string;
+  /** Seconds. */
+  duration?: number;
+  published_at?: string;
+  /** Channels only. */
+  slug_aliases?: string[];
+  /** Clips only. */
+  channel_slug?: string;
+  channel_slugs?: string[];
+}
+
 interface Page {
-  results: any[];
+  results: NebulaItem[];
   next: string | null;
 }
 export type Get = (url: string) => Promise<Page>;
@@ -53,25 +72,35 @@ export function nebulaReader(onWait: (ms: number) => void, deps = { fetch: ((url
     sent = sent.filter((t) => now - t < WINDOW_MS);
     const gap = sent.length < QUICK_REQUESTS ? QUICK_GAP_MS : SLOW_GAP_MS;
     const due = (sent.at(-1) ?? -Infinity) + gap - now;
-    if (due > 0) await deps.wait(due);
+    if (due > 0) {
+      await deps.wait(due);
+    }
     sent.push(deps.now());
     return deps.fetch(url, init);
   };
   return async (url) => {
     // Only ever follow the API's own "next" links.
-    if (!url.startsWith(`${API}/`)) throw new Error('Unexpected address from Nebula.');
+    if (!url.startsWith(`${API}/`)) {
+      throw new Error('Unexpected address from Nebula.');
+    }
     // With "no-cache", Firefox sends the ETag of the copy it has, and Nebula answers with nothing if that's still right.
     const res = await patiently(() => spaced(url, { credentials: 'omit', cache: 'no-cache' }), onWait, deps.wait);
-    if (!res.ok) throw new Error(`Nebula answered ${res.status}.`);
-    const page = await res.json();
-    if (!Array.isArray(page?.results)) throw new Error('Nebula’s answer had an unexpected format.');
+    if (!res.ok) {
+      throw new Error(`Nebula answered ${res.status}.`);
+    }
+    const page = (await res.json()) as Page | undefined;
+    if (!page || !Array.isArray(page.results)) {
+      throw new Error('Nebula’s answer had an unexpected format.');
+    }
     return page;
   };
 }
 
-function toEpisode(e: any): NebulaEpisode | undefined {
-  if (!e?.slug || !e.title) return undefined;
-  return { slug: e.slug, title: e.title, duration: e.duration || undefined, publishedAt: Date.parse(e.published_at) || undefined };
+function toEpisode(e: NebulaItem | undefined): NebulaEpisode | undefined {
+  if (!e?.slug || !e.title) {
+    return undefined;
+  }
+  return { slug: e.slug, title: e.title, duration: e.duration || undefined, publishedAt: Date.parse(e.published_at ?? '') || undefined };
 }
 
 export async function readDirectory(get: Get, now = Date.now): Promise<{ fetchedAt: number; channels: NebulaChannel[] }> {
@@ -80,7 +109,11 @@ export async function readDirectory(get: Get, now = Date.now): Promise<{ fetched
   let url: string | null = `${API}/video_channels/?page_size=${PAGE_SIZE}`;
   for (let n = 0; url && n < MAX_PAGES; n++) {
     const page: Page = await get(url);
-    for (const c of page.results) if (c.id && c.slug && c.title) channels.push({ id: c.id, slug: c.slug, title: c.title, aliases: c.slug_aliases ?? [] });
+    for (const c of page.results) {
+      if (c.id && c.slug && c.title) {
+        channels.push({ id: c.id, slug: c.slug, title: c.title, aliases: c.slug_aliases ?? [] });
+      }
+    }
     url = page.next;
   }
   return { fetchedAt, channels };
@@ -102,9 +135,13 @@ export async function readChannel(get: Get, channel: NebulaChannel, known: Nebul
     const page: Page = await get(url);
     for (const r of page.results) {
       const e = toEpisode(r);
-      if (e) fresh.push(e);
+      if (e) {
+        fresh.push(e);
+      }
     }
-    if (page.results.some((e) => old.has(e.slug))) break;
+    if (page.results.some((e) => !!e.slug && old.has(e.slug))) {
+      break;
+    }
     url = page.next;
   }
   return { fetchedAt, items: merge(fresh, known) };
@@ -121,7 +158,9 @@ export function planCatchUp(lastRead: Record<string, number>, now: number): { si
   byAge.forEach(([, at], k) => {
     const days = (Math.max(0, now - at) + OVERLAP_MS) / DAY;
     const pages = Math.ceil((days * CLIPS_PER_DAY) / PAGE_SIZE);
-    if (pages <= MAX_PAGES / 2 && k + pages < best.requests) best = { requests: k + pages, k };
+    if (pages <= MAX_PAGES / 2 && k + pages < best.requests) {
+      best = { requests: k + pages, k };
+    }
   });
   return { since: best.k < byAge.length ? byAge[best.k][1] - OVERLAP_MS : undefined, alone: byAge.slice(0, best.k).map(([slug]) => slug) };
 }
@@ -134,16 +173,26 @@ export async function readNewClips(get: Get, since: number): Promise<Map<string,
   const out = new Map<string, NebulaEpisode[]>();
   let url: string | null = `${API}/video_episodes/?ordering=-published_at&page_size=${PAGE_SIZE}&published_at_after=${encodeURIComponent(new Date(since).toISOString())}`;
   for (let n = 0; url; n++) {
-    if (n >= MAX_PAGES) throw new Error('Nebula’s list of new clips was longer than expected.');
+    if (n >= MAX_PAGES) {
+      throw new Error('Nebula’s list of new clips was longer than expected.');
+    }
     const page: Page = await get(url);
     for (const r of page.results) {
       const e = toEpisode(r);
-      if (!e) continue;
+      if (!e) {
+        continue;
+      }
       // A clip can be on more than one channel.
-      for (const slug of new Set<string>([r.channel_slug, ...(r.channel_slugs ?? [])])) if (slug) out.set(slug, [...(out.get(slug) ?? []), e]);
+      for (const slug of new Set([r.channel_slug, ...(r.channel_slugs ?? [])])) {
+        if (slug) {
+          out.set(slug, [...(out.get(slug) ?? []), e]);
+        }
+      }
     }
     // In case Nebula ever stops understanding published_at_after: the list is newest first.
-    if (page.results.some((r) => Date.parse(r.published_at) < since)) break;
+    if (page.results.some((r) => Date.parse(r.published_at ?? '') < since)) {
+      break;
+    }
     url = page.next;
   }
   return out;

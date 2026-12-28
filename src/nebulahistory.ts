@@ -34,12 +34,37 @@ function clock(seconds: number): string {
   return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
 }
 
+/** How far you got in a clip, as Nebula sends it. */
+export interface NebulaProgress {
+  /** Seconds. */
+  value?: number;
+  completed?: boolean;
+  updated_at?: string;
+}
+
+/** An entry of Nebula's Watch History, as far as it's used here. */
+export interface NebulaHistoryItem {
+  id?: string;
+  slug?: string;
+  title?: string;
+  /** Seconds. */
+  duration?: number;
+  channel_slug?: string;
+  channel_title?: string;
+  images?: { thumbnail?: { src?: string } };
+  engagement?: { progress?: NebulaProgress };
+}
+
 /** Reads one entry of Nebula's list. `progress` may come with it or be looked up separately. */
-export function toPlay(e: any, progress: any): NebulaPlay | undefined {
-  const at = Date.parse(progress?.updated_at);
-  if (!e?.slug || !e.title || !Number.isFinite(at)) return undefined;
+export function toPlay(e: NebulaHistoryItem | undefined, progress: NebulaProgress | undefined): NebulaPlay | undefined {
+  const at = Date.parse(progress?.updated_at ?? '');
+  if (!progress || !e?.slug || !e.title || !Number.isFinite(at)) {
+    return undefined;
+  }
   const value = Number(progress.value) || 0;
-  if (!progress.completed && value <= 0) return undefined;
+  if (!progress.completed && value <= 0) {
+    return undefined;
+  }
   const percent = progress.completed ? 100 : e.duration ? Math.max(1, Math.min(100, Math.round((value / e.duration) * 100))) : 1;
   const src = e.images?.thumbnail?.src;
   return {
@@ -100,7 +125,9 @@ export function applyPlays(
       firstSyncedAt: now,
       lastSeenAt: now,
     };
-    if (!prev) added.push(id);
+    if (!prev) {
+      added.push(id);
+    }
     let touched = !prev;
     if (id === own && key?.startsWith('UC') && v.channelId !== key) {
       v.channelId = key;
@@ -123,7 +150,9 @@ export function applyPlays(
       changed = true;
     }
   }
-  if (!changed) return undefined;
+  if (!changed) {
+    return undefined;
+  }
   const inOrder = new Set(order);
   const next = [...order.filter((id) => !removed.has(id)), ...added.filter((id) => !inOrder.has(id))];
   return { videos: out, order: placeNebulaPlays(next, out) };

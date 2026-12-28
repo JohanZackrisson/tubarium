@@ -21,10 +21,16 @@ function daysBefore(now: Date, n: number): Date {
 }
 
 export function labelToDate(label: string | undefined, now: Date): string | undefined {
-  if (!label) return undefined;
+  if (!label) {
+    return undefined;
+  }
   const text = label.trim().toLowerCase();
-  if (TODAY.includes(text)) return isoDate(now);
-  if (YESTERDAY.includes(text)) return isoDate(daysBefore(now, 1));
+  if (TODAY.includes(text)) {
+    return isoDate(now);
+  }
+  if (YESTERDAY.includes(text)) {
+    return isoDate(daysBefore(now, 1));
+  }
   if (text in WEEKDAYS) {
     const back = ((now.getDay() - WEEKDAYS[text] + 7) % 7) || 7;
     return isoDate(daysBefore(now, back));
@@ -33,14 +39,22 @@ export function labelToDate(label: string | undefined, now: Date): string | unde
   let month: number | undefined;
   let year: number | undefined;
   for (const tok of text.replace(/[.,]/g, ' ').split(/\s+/).filter(Boolean)) {
-    if (/^\d{4}$/.test(tok)) year = Number(tok);
-    else if (/^\d{1,2}$/.test(tok)) day = Number(tok);
-    else if (month === undefined && tok.slice(0, 3) in MONTHS) month = MONTHS[tok.slice(0, 3)];
+    if (/^\d{4}$/.test(tok)) {
+      year = Number(tok);
+    } else if (/^\d{1,2}$/.test(tok)) {
+      day = Number(tok);
+    } else if (month === undefined && tok.slice(0, 3) in MONTHS) {
+      month = MONTHS[tok.slice(0, 3)];
+    }
   }
-  if (day === undefined || month === undefined || day < 1 || day > 31) return undefined;
+  if (day === undefined || month === undefined || day < 1 || day > 31) {
+    return undefined;
+  }
   if (year === undefined) {
     year = now.getFullYear();
-    if (new Date(year, month, day) > now) year--;
+    if (new Date(year, month, day) > now) {
+      year--;
+    }
   }
   return isoDate(new Date(year, month, day));
 }
@@ -57,9 +71,13 @@ const UNIT_MS: [RegExp, number][] = [
 
 /** Estimates when something was published from "3 hours ago" / "för 3 timmar sedan", relative to `at`. */
 export function agoToTime(text: string | undefined, at: number): number | undefined {
-  if (!text) return undefined;
+  if (!text) {
+    return undefined;
+  }
   const m = text.toLowerCase().match(/(\d+)\s+([a-zåäö]+)/);
-  if (!m) return undefined;
+  if (!m) {
+    return undefined;
+  }
   const unit = UNIT_MS.find(([re]) => re.test(m[2]));
   return unit ? at - Number(m[1]) * unit[1] : undefined;
 }

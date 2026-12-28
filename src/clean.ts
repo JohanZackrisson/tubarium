@@ -30,8 +30,12 @@ html.byt-clean ytd-watch-flexy #primary { max-width: none !important; width: 100
 
 export function setupCleanMode(): void {
   const params = new URLSearchParams(location.search);
-  if (params.get('byt') === '1') sessionStorage.setItem(FLAG, '1');
-  if (sessionStorage.getItem(FLAG) !== '1') return;
+  if (params.get('byt') === '1') {
+    sessionStorage.setItem(FLAG, '1');
+  }
+  if (sessionStorage.getItem(FLAG) !== '1') {
+    return;
+  }
   const style = document.createElement('style');
   style.textContent = CSS;
   document.documentElement.append(style);

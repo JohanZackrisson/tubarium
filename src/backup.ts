@@ -28,15 +28,15 @@ export function backupFileName(now: number): string {
   return `tubarium-backup-${isoDate(new Date(now))}.json`;
 }
 
-type Check = (v: any) => boolean;
-const isObject: Check = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isText: Check = (v) => typeof v === 'string';
-const isNumber: Check = (v) => typeof v === 'number' && Number.isFinite(v);
+type Check = (v: unknown) => boolean;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === 'string';
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isSwitch: Check = (v) => typeof v === 'boolean';
 const listOf = (check: Check): Check => (v) => Array.isArray(v) && v.every(check);
 const mapOf = (check: Check): Check => (v) => isObject(v) && Object.values(v).every(check);
 const isClip: Check = (v) => isObject(v) && isText(v.videoId) && (v.title === undefined || isText(v.title));
-const isRead = (check: Check): Check => (v) => isObject(v) && isNumber(v.fetchedAt) && check(v);
+const isRead = (check: (v: Record<string, unknown>) => boolean): Check => (v) => isObject(v) && isNumber(v.fetchedAt) && check(v);
 
 /** What each stored value has to look like for the pages to be able to show it. */
 const CHECKS: Record<string, Check> = {
@@ -44,14 +44,14 @@ const CHECKS: Record<string, Check> = {
   order: listOf(isText),
   settings: isObject,
   lastSyncAt: isNumber,
-  channelRatings: mapOf((v) => Number.isInteger(v) && v >= 1 && v <= 5),
+  channelRatings: mapOf((v) => isNumber(v) && Number.isInteger(v) && v >= 1 && v <= 5),
   tags: listOf(isText),
   channelTags: mapOf(listOf(isText)),
   collapsedTagGroups: listOf(isText),
   markedWatched: mapOf(isNumber),
   notInterested: mapOf(isNumber),
   channelSeenAt: mapOf(isNumber),
-  channelSort: (v) => ['new', 'latest', 'rating', 'name'].includes(v),
+  channelSort: (v) => isText(v) && ['new', 'latest', 'rating', 'name'].includes(v),
   channelOnlyNew: isSwitch,
   discoverTab: isText,
   discoverSort: isText,
@@ -71,33 +71,47 @@ const isCache = (key: string) => CACHES.includes(key) || key.startsWith('channel
 const isEpisode: Check = (v) => isObject(v) && isText(v.slug) && isText(v.title);
 
 function checkFor(key: string): Check | undefined {
-  if (key.startsWith('channel:')) return isRead((v) => isText(v.channelId) && listOf(isClip)(v.items));
-  if (key.startsWith('nebulaEpisodes:')) return isRead((v) => listOf(isEpisode)(v.items));
+  if (key.startsWith('channel:')) {
+    return isRead((v) => isText(v.channelId) && listOf(isClip)(v.items));
+  }
+  if (key.startsWith('nebulaEpisodes:')) {
+    return isRead((v) => listOf(isEpisode)(v.items));
+  }
   return Object.hasOwn(CHECKS, key) ? CHECKS[key] : undefined;
 }
 
 /** Reads a backup file. Throws an error that says what's wrong if it can't be restored. */
 export function parseBackup(text: string): Backup {
-  let b: any;
+  let b: unknown;
   try {
     b = JSON.parse(text);
   } catch {
     throw new Error('This file is damaged, cut short, or not a Tubarium backup.');
   }
-  if (!isObject(b) || b.app !== APP || !isNumber(b.format) || !isNumber(b.savedAt) || !isObject(b.data)) throw new Error('This isn’t a Tubarium backup.');
-  if (b.format > FORMAT) throw new Error('This backup was made by a newer version of Tubarium. Update the extension first.');
+  if (!isObject(b) || b.app !== APP || !isNumber(b.format) || !isNumber(b.savedAt) || !isObject(b.data)) {
+    throw new Error('This isn’t a Tubarium backup.');
+  }
+  if (b.format > FORMAT) {
+    throw new Error('This backup was made by a newer version of Tubarium. Update the extension first.');
+  }
   const data: Stored = {};
   for (const [key, value] of Object.entries(b.data)) {
     const check = checkFor(key);
     // Something this version doesn't use.
-    if (!check) continue;
+    if (!check) {
+      continue;
+    }
     if (!check(value)) {
-      if (isCache(key)) continue;
+      if (isCache(key)) {
+        continue;
+      }
       throw new Error(`This backup is damaged: “${key}” isn’t readable.`);
     }
     data[key] = value;
   }
-  if (!Object.keys(data).length) throw new Error('This backup is empty.');
+  if (!Object.keys(data).length) {
+    throw new Error('This backup is empty.');
+  }
   return { app: APP, format: b.format, version: String(b.version), savedAt: b.savedAt, data };
 }
 

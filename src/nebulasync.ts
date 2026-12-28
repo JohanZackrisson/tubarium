@@ -28,40 +28,70 @@ function collect(got: Record<string, unknown>): Map<string, KnownChannel> {
   const videos = Object.values((got.videos as Record<string, StoredVideo> | undefined) ?? {});
   const subs = (got.subscriptions as Subscriptions | undefined)?.channels ?? [];
   const idByName = new Map<string, string>();
-  for (const v of videos) if (v.channelId && v.channelName) idByName.set(v.channelName, v.channelId);
-  for (const c of subs) idByName.set(c.name, c.channelId);
+  for (const v of videos) {
+    if (v.channelId && v.channelName) {
+      idByName.set(v.channelName, v.channelId);
+    }
+  }
+  for (const c of subs) {
+    idByName.set(c.name, c.channelId);
+  }
 
   const out = new Map<string, KnownChannel>();
   const channel = (key: string, name?: string) => {
     let c = out.get(key);
-    if (!c) out.set(key, (c = { clips: new Map() }));
+    if (!c) {
+      out.set(key, (c = { clips: new Map() }));
+    }
     c.name ??= name;
     return c;
   };
-  for (const c of subs) channel(c.channelId, c.name);
+  for (const c of subs) {
+    channel(c.channelId, c.name);
+  }
   const add = (v: HistoryItem & { publishedAt?: number }, seenAt: number) => {
-    if (nebulaOnlySlug(v.videoId)) return;
+    if (nebulaOnlySlug(v.videoId)) {
+      return;
+    }
     const channelId = v.channelId ?? idByName.get(v.channelName ?? '');
     const key = channelKey({ channelId, channelName: v.channelName });
-    if (!key) return;
+    if (!key) {
+      return;
+    }
     const c = channel(key, v.channelName);
     const publishedAt = v.publishedAt ?? agoToTime(v.publishedText, seenAt);
     const prev = c.clips.get(v.videoId);
     // Prefer the listing that says when it was posted.
-    if (!prev || (!prev.publishedAt && publishedAt)) c.clips.set(v.videoId, { ...v, channelId, duration: v.duration ?? prev?.duration, publishedAt });
+    if (!prev || (!prev.publishedAt && publishedAt)) {
+      c.clips.set(v.videoId, { ...v, channelId, duration: v.duration ?? prev?.duration, publishedAt });
+    }
   };
   const feed = got.subsFeed as SubsFeed | undefined;
-  for (const v of feed?.items ?? []) add(v, feed!.fetchedAt);
+  for (const v of feed?.items ?? []) {
+    add(v, feed!.fetchedAt);
+  }
   for (const [k, val] of Object.entries(got)) {
-    if (!k.startsWith('channel:')) continue;
+    if (!k.startsWith('channel:')) {
+      continue;
+    }
     const c = val as ChannelUploads;
-    for (const v of c.items) add({ ...v, channelId: v.channelId ?? c.channelId, channelName: v.channelName ?? c.channelName }, c.fetchedAt);
+    for (const v of c.items) {
+      add({ ...v, channelId: v.channelId ?? c.channelId, channelName: v.channelName ?? c.channelName }, c.fetchedAt);
+    }
   }
   const related = got.discoverRelated as StoredRelated | undefined;
-  for (const s of related?.sets ?? []) for (const v of s.items) add(v, related!.fetchedAt);
+  for (const s of related?.sets ?? []) {
+    for (const v of s.items) {
+      add(v, related!.fetchedAt);
+    }
+  }
   const likes = got.likes as Likes | undefined;
-  for (const v of Object.values(likes?.videos ?? {})) add(v, likes!.fetchedAt);
-  for (const v of videos) add(v, v.lastSeenAt);
+  for (const v of Object.values(likes?.videos ?? {})) {
+    add(v, likes!.fetchedAt);
+  }
+  for (const v of videos) {
+    add(v, v.lastSeenAt);
+  }
   return out;
 }
 
@@ -72,7 +102,9 @@ function matchChannels(known: Map<string, KnownChannel>, dir: NebulaDirectory, o
   for (const [key, { name }] of known) {
     const own = overrides[key];
     const hit = own === null ? undefined : own ? bySlug.get(own) : name ? find(name) : undefined;
-    if (hit) out.set(key, hit);
+    if (hit) {
+      out.set(key, hit);
+    }
   }
   return out;
 }
@@ -81,15 +113,21 @@ function matchChannels(known: Map<string, KnownChannel>, dir: NebulaDirectory, o
 async function rematch(): Promise<void> {
   const got = await browser.storage.local.get(null);
   const dir = got.nebula as NebulaDirectory | undefined;
-  if (!dir) return;
+  if (!dir) {
+    return;
+  }
   const known = collect(got);
   const matches: NebulaMatches = { channels: {}, clips: {} };
   for (const [key, neb] of matchChannels(known, dir, (got.nebulaOverrides as NebulaOverrides | undefined) ?? {})) {
     matches.channels[key] = neb.slug;
     const episodes = (got[`nebulaEpisodes:${neb.slug}`] as NebulaEpisodes | undefined)?.items ?? [];
-    for (const [videoId, e] of matchClips([...known.get(key)!.clips.values()], episodes)) matches.clips[videoId] = { slug: e.slug, title: e.title };
+    for (const [videoId, e] of matchClips([...known.get(key)!.clips.values()], episodes)) {
+      matches.clips[videoId] = { slug: e.slug, title: e.title };
+    }
   }
-  if (JSON.stringify(matches) !== JSON.stringify(got.nebulaMatches)) await browser.storage.local.set({ nebulaMatches: matches });
+  if (JSON.stringify(matches) !== JSON.stringify(got.nebulaMatches)) {
+    await browser.storage.local.set({ nebulaMatches: matches });
+  }
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -113,7 +151,9 @@ export function syncNebula(full: boolean): Promise<number> {
 }
 
 async function doSync(full: boolean): Promise<number> {
-  if (!(await browser.permissions.contains(NEBULA_ORIGINS))) return 0;
+  if (!(await browser.permissions.contains(NEBULA_ORIGINS))) {
+    return 0;
+  }
   const got = await browser.storage.local.get(null);
   let dir = got.nebula as NebulaDirectory | undefined;
   try {
@@ -175,9 +215,13 @@ async function refreshClips(channels: Map<string, NebulaChannel>, got: Record<st
 export async function nebulaProgressVideo(slug: string, duration: number): Promise<string | undefined> {
   const got = await browser.storage.local.get(null);
   for (const [key, val] of Object.entries(got)) {
-    if (!key.startsWith('nebulaEpisodes:')) continue;
+    if (!key.startsWith('nebulaEpisodes:')) {
+      continue;
+    }
     const e = (val as NebulaEpisodes).items.find((i) => i.slug === slug);
-    if (e?.duration && duration < e.duration * 0.9) return undefined;
+    if (e?.duration && duration < e.duration * 0.9) {
+      return undefined;
+    }
   }
   return Object.entries((got.nebulaMatches as NebulaMatches | undefined)?.clips ?? {}).find(([, c]) => c.slug === slug)?.[0];
 }
@@ -185,10 +229,14 @@ export async function nebulaProgressVideo(slug: string, duration: number): Promi
 /** Your play on Nebula as a play of the matching YouTube clip, if there is one. */
 export async function nebulaPlay(slug: string, at: number, duration: number): Promise<WatchEvent | undefined> {
   const videoId = await nebulaProgressVideo(slug, duration);
-  if (!videoId) return undefined;
+  if (!videoId) {
+    return undefined;
+  }
   for (const { clips } of collect(await browser.storage.local.get(null)).values()) {
     const v = clips.get(videoId);
-    if (v) return { videoId, at, isShort: false, title: v.title, channelName: v.channelName, channelId: v.channelId, duration: v.duration, via: 'nebula' };
+    if (v) {
+      return { videoId, at, isShort: false, title: v.title, channelName: v.channelName, channelId: v.channelId, duration: v.duration, via: 'nebula' };
+    }
   }
   return undefined;
 }
@@ -203,10 +251,14 @@ interface NebulaHistory {
 export async function applyNebulaHistory(): Promise<number> {
   const got = await browser.storage.local.get(['nebulaHistory', 'nebulaMatches']);
   const plays = Object.values((got.nebulaHistory as NebulaHistory | undefined)?.plays ?? {});
-  if (!plays.length) return 0;
+  if (!plays.length) {
+    return 0;
+  }
   const { videos, order } = await loadAll();
   const next = applyPlays(videos, order, plays, (got.nebulaMatches as NebulaMatches | undefined) ?? { channels: {}, clips: {} }, Date.now());
-  if (!next) return 0;
+  if (!next) {
+    return 0;
+  }
   await browser.storage.local.set(next);
   return next.order.length - order.length;
 }
@@ -219,7 +271,9 @@ export async function fetchNebulaHistory(full: boolean, read: (known: Record<str
   const got = await read(known, full || !old);
   if (got.signedIn) {
     const plays = { ...old?.plays };
-    for (const p of got.plays) plays[p.slug] = p;
+    for (const p of got.plays) {
+      plays[p.slug] = p;
+    }
     await browser.storage.local.set({ nebulaHistory: { fetchedAt: Date.now(), plays } satisfies NebulaHistory });
   }
   return got;
