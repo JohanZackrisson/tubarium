@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { channelMatcher, matchClips, parseDuration, type Clip, type NebulaEpisode } from '../src/nebula.ts';
+import {
+  channelMatcher,
+  matchClips,
+  mergeByDate,
+  nebulaOnlyClips,
+  parseDuration,
+  type Clip,
+  type NebulaEpisode,
+} from '../src/nebula.ts';
 import { applyPlays, toPlay, type NebulaPlay } from '../src/nebulahistory.ts';
 import type { StoredVideo } from '../src/messages.ts';
 import { placeNebulaPlays } from '../src/storage.ts';
@@ -25,6 +33,8 @@ const find = channelMatcher([
   ch('The Prince'),
   ch('münecat', 'munecat'),
   ch('Real Engineering'),
+  ch('Half as Interesting', 'halfasinteresting', ['hai']),
+  ch('Dave Wiskus', 'dwiskus'),
   ch('Money & Macro'),
   ch('TLDR News UK', 'tldrnewsuk'),
   ch('TLDR News EU', 'tldrnewseu'),
@@ -39,10 +49,12 @@ test('channels match by name, allowing for small differences', () => {
   assert.equal(slug('Schaffrillas Productions'), 'schaffrillas');
   assert.equal(slug('münecat'), 'munecat');
   assert.equal(slug('Money & Macro'), 'moneymacro');
+  assert.equal(slug('dwiskus'), 'dwiskus');
 });
 
 test('channels that only look alike do not match', () => {
-  for (const name of ['Tom Scott', 'Prince', 'TLDR News', 'Real Engineering Podcast', 'Official Channel', '']) {
+  const others = ['EXT', 'Hai', 'Tom Scott', 'Prince', 'TLDR News', 'Real Engineering Podcast', 'Official Channel', ''];
+  for (const name of others) {
     assert.equal(find(name), undefined, name);
   }
 });
@@ -66,7 +78,7 @@ const neb = (rows: string[]): NebulaEpisode[] =>
     return { slug: title, title, duration: parseDuration(duration), publishedAt: Date.parse(date) };
   });
 const pairs = (y: string[], n: string[]) =>
-  Object.fromEntries([...matchClips(yt(y), neb(n))].map(([id, e]) => [id, e.title]));
+  Object.fromEntries([...matchClips(yt(y), neb(n), NOW)].map(([id, e]) => [id, e.title]));
 
 const LEGAL_YT = [
   'Trump Plays Lawyer|11:33|4 days ago',
@@ -169,6 +181,9 @@ test('clips match across reworded titles, and nothing matches wrongly', () => {
     'The Age of Laser Warfare Has Begun': 'The Age of Laser Weapons Has Begun',
     'How We Built The ISS': 'The Insane Engineering of the ISS',
     'What Is Worth Saving Before the ISS Deorbits?': 'What Can Be Saved Before it Happens?',
+    // No word in common, but the only ones left that fit by length and date.
+    "The Plane That's 38% Nose": 'The Unconventional Engineering of the X-59',
+    'The Dark Side of the World’s Lightest Structural Metal': 'The Material Science of Magnesium',
   });
 });
 
@@ -178,8 +193,78 @@ test('without a date, only near-identical titles match; Shorts never do', () => 
     { videoId: 'a', title: 'Whatever happened to fire escapes', duration: '18:07' },
     { videoId: 'b', title: 'Bridge Demolition is Complicated', duration: '17:56' },
     { videoId: 'c', title: 'How to Demolish a Bridge', isShort: true },
-  ], eps);
+  ], eps, NOW);
   assert.deepEqual([...m.keys()], ['a']);
+});
+
+// Real listings again, read on 28 Dec 2026. "plus" is what Nebula marks as extras for its subscribers.
+const WEEKES_YT = [
+  'What Went Wrong With The Vampire Lestat|50:15|3 wk ago',
+  'The Werewolf Gender Gap|26:52|1 mo ago',
+  'I Watched EVERY Carrie Movie & TV Show & I Have Thoughts|1:03:29|2 mo ago',
+  'Star Trek: DS9, The Bell Riots, & Our Reality|33:34|2 mo ago',
+  'That Time Xena Invented the Musical Episode|44:39|3 mo ago',
+];
+const WEEKES_NEB = neb([
+  'The Arrowverse Was a Weird Time|1:41:17|2026-12-26',
+  'Anime vs Media Literacy - Anime Court|17:26|2026-12-22',
+  'What Went Wrong With The Vampire Lestat?|53:25|2026-12-01',
+  'Where Are the She-Wolves?|25:13|2026-10-31',
+  'Which Carrie Adaptation is ACTUALLY the Best?|1:04:24|2026-10-22',
+  'Star Trek, The Bell Riots and the Road to Utopia|31:11|2026-09-27',
+  'That Time Xena Invented The Musical Episode|44:22|2026-09-03',
+]).map((e, i) => (i < 2 ? { ...e, exclusive: true as const } : e));
+
+test('clips with entirely different titles match when only one is left that fits', () => {
+  const m = matchClips(yt(WEEKES_YT), WEEKES_NEB, NOW);
+  assert.equal(m.get('The Werewolf Gender Gap')?.slug, 'Where Are the She-Wolves?');
+  assert.equal(
+    m.get('I Watched EVERY Carrie Movie & TV Show & I Have Thoughts')?.slug,
+    'Which Carrie Adaptation is ACTUALLY the Best?',
+  );
+  assert.equal(m.size, WEEKES_YT.length);
+});
+
+test('leftovers do not match when two fit, or when the clip may not be on YouTube yet', () => {
+  const two = neb(['Something Else|20:00|2026-09-20', 'Another Thing|20:10|2026-09-21']);
+  assert.equal(matchClips(yt(['Unrelated Words|20:30|3 mo ago']), two, NOW).size, 0);
+  const fresh = neb(['Something Else|20:00|2026-12-24']);
+  assert.equal(matchClips(yt(['Unrelated Words|20:30|2 days ago']), fresh, NOW).size, 0);
+});
+
+test('an extra for subscribers does not match the clip it goes with', () => {
+  const [clip] = neb(['My 7 Personal Masterpiece Albums|21:30|2026-12-20']);
+  const extra = [{ ...clip, exclusive: true as const }];
+  const clips = yt(['The Only 7 Masterpiece Albums Ever Made|21:45|6 days ago']);
+  assert.equal(matchClips(clips, extra, NOW).size, 0);
+});
+
+test('what you said about a pair comes first', () => {
+  const y = yt(['Same Name Here|10:00|2 days ago', 'Other Clip|50:00|2 days ago']);
+  const n = neb(['Same Name Here|9:30|2026-12-24']);
+  assert.deepEqual([...matchClips(y, n, NOW).keys()], ['Same Name Here']);
+  assert.deepEqual([...matchClips(y, n, NOW, { 'Same Name Here': 'Other Clip' }).keys()], ['Other Clip']);
+  assert.equal(matchClips(y, n, NOW, { 'Same Name Here': null }).size, 0);
+});
+
+test('only on Nebula: its own clips, and new ones YouTube did not have yet', () => {
+  const eps: NebulaEpisode[] = [
+    ...neb(['Out in 2 days|10:00|2026-12-26', 'First here|10:00|2026-12-20', 'Before the list|10:00|2026-12-01']),
+    { ...neb(['Extra|10:00|2025-01-01'])[0], exclusive: true },
+    ...neb(['Old and renamed|10:00|2026-06-01', 'On both|10:00|2026-12-19']),
+  ];
+  const known = [{ from: Date.parse('2026-12-10'), to: Date.parse('2026-12-25') }];
+  const slugs = (yours = {}) =>
+    nebulaOnlyClips(eps, new Set(['On both']), known, NOW, yours).map((c) => c.slug + (c.early ? ' (early)' : ''));
+  assert.deepEqual(slugs(), ['First here (early)', 'Extra']);
+  // Yours: one that's on YouTube, and one that isn't.
+  assert.deepEqual(slugs({ 'First here': 'someVideo', 'Old and renamed': null }), ['Extra', 'Old and renamed']);
+});
+
+test('Nebula clips go between uploads by date', () => {
+  const at = (id: string, publishedAt?: number) => ({ id, publishedAt });
+  const merged = mergeByDate([at('a', 50), at('no date'), at('b', 30)], [at('x', 60), at('y', 40), at('z', 1)]);
+  assert.deepEqual(merged.map((v) => v.id), ['x', 'a', 'no date', 'y', 'b', 'z']);
 });
 
 /** Stored videos with only the fields a test needs. */

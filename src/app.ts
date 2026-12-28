@@ -18,14 +18,23 @@ import { loadAll } from './storage.ts';
 import { channelKey, matchesQuery, summarizeChannels } from './channels.ts';
 import { agoToTime, isoDate } from './dates.ts';
 import {
+  mergeByDate,
   nebulaChannelUrl,
   nebulaVideoUrl,
+  sameTitle,
+  type NebulaChannel,
   type NebulaDirectory,
+  type NebulaEpisode,
+  type NebulaEpisodes,
+  type NebulaFollows,
   type NebulaMatches,
+  type NebulaOnly,
   type NebulaOverrides,
+  type NebulaPairs,
 } from './nebula.ts';
-import { nebulaOnlySlug } from './nebulahistory.ts';
+import { clock, nebulaChannelKey, nebulaChannelSlug, nebulaOnlyId, nebulaOnlySlug } from './nebulahistory.ts';
 import { loadThumb, thumbSources } from './thumbs.ts';
+import { loadSettings, type Settings } from './settings.ts';
 import { tell } from './tell.ts';
 import {
   groupTags,
@@ -50,7 +59,8 @@ const fullBtn = $<HTMLButtonElement>('full');
 const grantBtn = $<HTMLButtonElement>('grant');
 const search = $<HTMLInputElement>('search');
 const hideShorts = $<HTMLInputElement>('hideShorts');
-/** Shown on the Settings page, and kept here because every page needs to know if it's ticked. */
+/** Both are shown on the Settings page, and kept here because every page needs to know if they're ticked. */
+const useNebula = el('input', { type: 'checkbox', id: 'useNebula' });
 const preferNebula = el('input', { type: 'checkbox', id: 'preferNebula' });
 const grantNebulaBtn = $<HTMLButtonElement>('grantNebula');
 const status = $('status');
@@ -84,6 +94,12 @@ let notInterested: Record<string, number> = {};
 let likes: Likes | undefined;
 /** Which of your channels and clips are also on Nebula. */
 let nebula: NebulaMatches = { channels: {}, clips: {} };
+/** Your channels' clips that aren't on YouTube. */
+let nebulaOnly: NebulaOnly = {};
+/** The channels you follow on Nebula. */
+let follows: NebulaChannel[] = [];
+/** Nebula clip → its YouTube version, the other way round from `nebula.clips`. */
+let youtubeIds = new Map<string, string>();
 /** Your 1–5 star rating per channel id. */
 let ratings: Record<string, number> = {};
 type ChannelSort = 'new' | 'latest' | 'rating' | 'name';
@@ -153,26 +169,34 @@ function sortChannels(list: ChannelCard[]): ChannelCard[] {
 /** A video counts as played once you've reached close to the end. */
 const PLAYED_PERCENT = 90;
 
+/** A clip's ids on both sites: what you did with it on one counts for the other. */
+function idsOf(videoId: string): string[] {
+  const slug = nebulaOnlySlug(videoId);
+  const other = slug ? youtubeIds.get(slug) : nebula.clips[videoId] && nebulaOnlyId(nebula.clips[videoId].slug);
+  return other ? [videoId, other] : [videoId];
+}
+const isMarkedWatched = (videoId: string) => idsOf(videoId).some((id) => marked[id]);
+const isNotInterested = (videoId: string) => idsOf(videoId).some((id) => notInterested[id]);
+
 /**
  * Played = marked by you, or watched to at least 90%. `seenPercent` is the resume
  * bar YouTube showed on the upload itself. A history entry with no progress
  * information at all counts as played, since there's no way to tell.
  */
 function isSeen(videoId: string, videos: Record<string, StoredVideo>, seenPercent?: number): boolean {
-  if (marked[videoId] || notInterested[videoId] || likes?.videos[videoId]) {
+  if (isMarkedWatched(videoId) || isNotInterested(videoId) || idsOf(videoId).some((id) => likes?.videos[id])) {
     return true;
   }
-  const v = videos[videoId];
-  const percent = Math.max(v?.progressPercent ?? -1, seenPercent ?? -1);
-  if (percent >= 0) {
+  const percent = progressOf(videoId, videos, seenPercent);
+  if (percent !== undefined) {
     return percent >= PLAYED_PERCENT;
   }
-  return !!v;
+  return idsOf(videoId).some((id) => videos[id]);
 }
 
 /** The furthest you've got in a video, from your history or the upload's own resume bar. */
 function progressOf(videoId: string, videos: Record<string, StoredVideo>, seenPercent?: number): number | undefined {
-  const p = Math.max(videos[videoId]?.progressPercent ?? -1, seenPercent ?? -1);
+  const p = Math.max(...idsOf(videoId).map((id) => videos[id]?.progressPercent ?? -1), seenPercent ?? -1);
   return p >= 0 ? p : undefined;
 }
 
@@ -180,7 +204,9 @@ async function setNotInterested(v: Video, on: boolean): Promise<void> {
   if (on) {
     notInterested[v.videoId] = Date.now();
   } else {
-    delete notInterested[v.videoId];
+    for (const id of idsOf(v.videoId)) {
+      delete notInterested[id];
+    }
   }
   await browser.storage.local.set({ notInterested });
   await render();
@@ -202,7 +228,9 @@ async function setMarked(ids: string[], on: boolean): Promise<void> {
     if (on) {
       marked[id] = now;
     } else {
-      delete marked[id];
+      for (const same of idsOf(id)) {
+        delete marked[same];
+      }
     }
   }
   await browser.storage.local.set({ markedWatched: marked });
@@ -226,6 +254,66 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 type Video = HistoryItem & Partial<StoredVideo> & { publishedAt?: number };
+
+/** A clip from Nebula's lists, in the form the pages show. */
+function nebulaVideo(c: NebulaEpisode, channelId?: string): Video {
+  return {
+    videoId: nebulaOnlyId(c.slug),
+    title: c.title,
+    channelId,
+    isShort: false,
+    duration: c.duration ? clock(c.duration) : undefined,
+    publishedAt: c.publishedAt,
+    thumbnail: c.thumbnail,
+  };
+}
+
+/** Records which YouTube clip a Nebula clip is the same as, or null for none. Undefined forgets what you said. */
+async function setPair(slug: string, videoId: string | null | undefined): Promise<void> {
+  const pairs = ((await browser.storage.local.get('nebulaPairs')).nebulaPairs as NebulaPairs | undefined) ?? {};
+  if (videoId === undefined) {
+    delete pairs[slug];
+  } else {
+    pairs[slug] = videoId;
+  }
+  // The background script sees this change and matches again.
+  await browser.storage.local.set({ nebulaPairs: pairs });
+}
+
+/** Takes back a match: yours is forgotten, one Tubarium made is ruled out. */
+async function unpair(slug: string): Promise<void> {
+  const pairs = (await browser.storage.local.get('nebulaPairs')).nebulaPairs as NebulaPairs | undefined;
+  await setPair(slug, typeof pairs?.[slug] === 'string' ? undefined : null);
+}
+
+/** A button on a Nebula-only clip that lets you point out the same clip among the channel's YouTube uploads. */
+function pairButton(v: Video, slug: string, uploads: Video[]): HTMLElement {
+  const btn = el('button', {
+    className: 'secondary mark',
+    textContent: 'Also on YouTube…',
+    title: 'Pick its YouTube version, so the two are shown as one clip',
+  });
+  btn.addEventListener('click', () => {
+    const apart = (u: Video) => Math.abs((u.publishedAt ?? 0) - (v.publishedAt ?? 0));
+    const nearest = [...uploads].sort((a, b) => apart(a) - apart(b)).slice(0, 25);
+    const pick = el('select', { className: 'sort same-clip' },
+      el('option', { value: '', textContent: 'Which upload is it?' }),
+      ...nearest.map((u) => el('option', {
+        value: u.videoId,
+        textContent: [u.title, u.duration, u.publishedText].filter(Boolean).join(' · '),
+      })));
+    pick.addEventListener('change', () => {
+      const videoId = pick.value;
+      pick.blur();
+      if (videoId) {
+        void setPair(slug, videoId);
+      }
+    });
+    btn.replaceWith(pick);
+    pick.focus();
+  });
+  return btn;
+}
 
 /** Where a click opens the clip: Nebula if it's there and you prefer that, otherwise YouTube. */
 function watchUrl(v: Video): string {
@@ -271,6 +359,8 @@ function videoRow(
     why?: string;
     subscribed?: boolean;
     history?: boolean;
+    /** On a channel page: its YouTube uploads without a Nebula version, to correct the matches with. */
+    unmatched?: Video[];
   } = {},
 ): HTMLLIElement {
   const link = () => el('a', { href: watchUrl(v), target: '_blank', rel: 'noreferrer' });
@@ -285,8 +375,9 @@ function videoRow(
     titleLine.append(el('span', { className: 'tag liked', textContent: '👍 Liked' }));
   }
   const onNebula = nebula.clips[v.videoId];
-  if (nebulaOnlySlug(v.videoId)) {
-    titleLine.append(nebulaBadge('Watched on Nebula. No YouTube version found.'));
+  const onlySlug = nebulaOnlySlug(v.videoId);
+  if (onlySlug) {
+    titleLine.append(nebulaBadge(youtubeIds.has(onlySlug) ? 'On Nebula' : 'On Nebula. No YouTube version found.'));
   }
   if (onNebula) {
     titleLine.append(nebulaBadge(`On Nebula as “${onNebula.title}”`));
@@ -299,7 +390,7 @@ function videoRow(
       }),
     );
   }
-  const isMarked = !!marked[v.videoId];
+  const isMarked = isMarkedWatched(v.videoId);
   if (opts.watched) {
     titleLine.append(
       el('span', {
@@ -329,6 +420,23 @@ function videoRow(
       textContent: preferNebula.checked ? 'Watch on YouTube' : 'Watch on Nebula',
     }));
   }
+  const onYouTube = onlySlug ? youtubeIds.get(onlySlug) : undefined;
+  if (onYouTube) {
+    parts.push(el('a', {
+      className: 'chan', target: '_blank', rel: 'noreferrer',
+      href: youtubeUrl({ ...v, videoId: onYouTube }), textContent: 'Watch on YouTube',
+    }));
+  }
+  if (onNebula && opts.unmatched && !sameTitle(onNebula.title, v.title)) {
+    const wrong = el('a', {
+      className: 'chan', href: '#', textContent: 'Not the same clip', title: `On Nebula as “${onNebula.title}”`,
+    });
+    wrong.addEventListener('click', (e) => {
+      e.preventDefault();
+      void unpair(onNebula.slug);
+    });
+    parts.push(wrong);
+  }
   parts.forEach((p, i) => meta.append(...(i ? [' · ', p] : [p])));
   const thumbLink = link();
   thumbLink.append(thumb(v));
@@ -343,7 +451,7 @@ function videoRow(
     text.append(btn);
   }
   if (opts.history) {
-    const off = !!notInterested[v.videoId];
+    const off = isNotInterested(v.videoId);
     if (off) {
       titleLine.append(el('span', { className: 'tag', textContent: 'Not interested' }));
     }
@@ -364,9 +472,12 @@ function videoRow(
     no.addEventListener('click', () => void setNotInterested(v, true));
     text.append(' ', no);
   }
+  if (onlySlug && opts.unmatched?.length) {
+    text.append(' ', pairButton(v, onlySlug, opts.unmatched));
+  }
   return el(
     'li',
-    { className: opts.watched || (opts.history && notInterested[v.videoId]) ? 'video seen' : 'video' },
+    { className: opts.watched || (opts.history && isNotInterested(v.videoId)) ? 'video seen' : 'video' },
     thumbLink,
     text,
   );
@@ -398,7 +509,8 @@ function publishedLabel(v: Video): string | undefined {
     month: 'short',
     year: 'numeric',
   });
-  const approx = Date.now() - v.publishedAt > 30 * 86_400_000 ? '~' : '';
+  // Nebula gives the exact date.
+  const approx = !nebulaOnlySlug(v.videoId) && Date.now() - v.publishedAt > 30 * 86_400_000 ? '~' : '';
   return `Posted ${approx}${date}${v.publishedText ? ` (${v.publishedText})` : ''}`;
 }
 
@@ -503,6 +615,8 @@ async function render(): Promise<void> {
   const data = await loadAll();
   const extra = await browser.storage.local.get([
     'nebulaMatches',
+    'nebulaOnly',
+    'nebulaFollows',
     'likes',
     'markedWatched',
     'notInterested',
@@ -516,7 +630,12 @@ async function render(): Promise<void> {
   marked = (extra.markedWatched as Record<string, number> | undefined) ?? {};
   notInterested = (extra.notInterested as Record<string, number> | undefined) ?? {};
   likes = extra.likes as Likes | undefined;
-  nebula = (extra.nebulaMatches as NebulaMatches | undefined) ?? { channels: {}, clips: {} };
+  // Turned off, what's stored from Nebula stays for when you turn it on again, but none of it shows.
+  const fromNebula = useNebula.checked ? extra : {};
+  nebula = (fromNebula.nebulaMatches as NebulaMatches | undefined) ?? { channels: {}, clips: {} };
+  youtubeIds = new Map(Object.entries(nebula.clips).map(([id, c]) => [c.slug, id]));
+  follows = (fromNebula.nebulaFollows as NebulaFollows | undefined)?.channels ?? [];
+  nebulaOnly = (fromNebula.nebulaOnly as NebulaOnly | undefined) ?? {};
   ratings = (extra.channelRatings as Record<string, number> | undefined) ?? {};
   channelSort = (extra.channelSort as ChannelSort | undefined) ?? 'new';
   onlyNew = !!extra.channelOnlyNew;
@@ -946,6 +1065,25 @@ interface ChannelCard {
   lastUploadTitle?: string;
 }
 
+/** How far back a clip counts as a new upload on a channel you only follow on Nebula. */
+const NEW_ON_NEBULA_MS = 21 * 24 * 60 * 60 * 1000;
+
+/** How many of these Nebula clips are new uploads: posted after `since`, turned up after your last visit, not seen. */
+function countNew(
+  clips: NebulaEpisode[],
+  videos: Record<string, StoredVideo>,
+  since: number,
+  visitedAt = 0,
+): number {
+  return clips.filter(
+    (e) =>
+      !!e.publishedAt &&
+      e.publishedAt >= since &&
+      (e.firstSeenAt ?? e.publishedAt) > visitedAt &&
+      !isSeen(nebulaOnlyId(e.slug), videos),
+  ).length;
+}
+
 /** Your subscriptions, with new-upload counts from the subscriptions feed, latest upload first. */
 async function subscriptionCards(
   videos: Record<string, StoredVideo>,
@@ -961,6 +1099,8 @@ async function subscriptionCards(
   const watchedBy = new Map(summarizeChannels(videos, order).map((c) => [c.key, c.watched]));
   const cacheKeys = subs.channels.map((c) => `channel:${c.channelId}`);
   const caches = await browser.storage.local.get(cacheKeys);
+  // The feed goes back a few weeks; older Nebula clips aren't new uploads either.
+  const feedStart = Math.min(...feed.map((f) => f.publishedAt).filter((t) => t !== undefined));
 
   return subs.channels.map((c) => {
     const mine = feed.filter((f) => f.channelId === c.channelId);
@@ -973,6 +1113,12 @@ async function subscriptionCards(
       lastUploadAt = cached;
       lastUploadTitle = cache!.items[0].title;
     }
+    const onlyHere = nebulaOnly[c.channelId] ?? [];
+    if (onlyHere[0]?.publishedAt && onlyHere[0].publishedAt > (lastUploadAt ?? 0)) {
+      lastUploadAt = onlyHere[0].publishedAt;
+      lastUploadTitle = onlyHere[0].title;
+    }
+    const newOnNebula = countNew(onlyHere, videos, feedStart, seenAt[c.channelId]);
     const cachedPct = new Map((cache?.items ?? []).map((i) => [i.videoId, i.progressPercent]));
     const newCount = mine.filter(
       (f) =>
@@ -984,9 +1130,35 @@ async function subscriptionCards(
       name: c.name,
       images: latest ? thumbSources(latest.thumbnail, latest.videoId) : thumbSources(c.thumbnail, undefined),
       watched: watchedBy.get(c.channelId) ?? 0,
-      newCount,
+      newCount: newCount + newOnNebula,
       lastUploadAt,
       lastUploadTitle,
+    };
+  });
+}
+
+/** The channels you follow on Nebula, except the ones that are there as a YouTube subscription already. */
+async function followCards(
+  videos: Record<string, StoredVideo>,
+  order: string[],
+  subscribed: string[],
+): Promise<ChannelCard[]> {
+  const shownAlready = new Set(subscribed.map((key) => nebula.channels[key]));
+  const mine = follows.filter((c) => !shownAlready.has(c.slug));
+  const got = await browser.storage.local.get(['channelSeenAt', ...mine.map((c) => `nebulaEpisodes:${c.slug}`)]);
+  const seenAt = (got.channelSeenAt as Record<string, number> | undefined) ?? {};
+  const watchedBy = new Map(summarizeChannels(videos, order).map((c) => [c.name, c.watched]));
+  return mine.map((c) => {
+    const key = nebulaChannelKey(c.slug);
+    const clips = (got[`nebulaEpisodes:${c.slug}`] as NebulaEpisodes | undefined)?.items ?? [];
+    return {
+      key,
+      name: c.title,
+      images: thumbSources(clips[0]?.thumbnail, undefined),
+      watched: watchedBy.get(c.title) ?? 0,
+      newCount: countNew(clips, videos, Date.now() - NEW_ON_NEBULA_MS, seenAt[key]),
+      lastUploadAt: clips[0]?.publishedAt,
+      lastUploadTitle: clips[0]?.title,
     };
   });
 }
@@ -1001,11 +1173,13 @@ async function renderChannels(
   collapsedGroups = new Set(
     ((await browser.storage.local.get('collapsedTagGroups')).collapsedTagGroups as string[] | undefined) ?? [],
   );
-  const all = await subscriptionCards(videos, order);
+  const subscribed = (await subscriptionCards(videos, order)) ?? [];
+  const followed = await followCards(videos, order, subscribed.map((c) => c.key));
   if (!mayDraw()) {
     return;
   }
-  if (!all) {
+  const all = [...subscribed, ...followed];
+  if (!all.length) {
     main.replaceChildren(
       el('p', { className: 'empty', textContent: 'Press “Sync” to load the channels you subscribe to.' }),
     );
@@ -1034,7 +1208,9 @@ async function renderChannels(
     if (c.newCount) {
       name.append(el('span', { className: 'badge', textContent: `${c.newCount} new` }));
     }
-    if (nebula.channels[c.key]) {
+    if (nebulaChannelSlug(c.key)) {
+      name.append(nebulaBadge('You follow this channel on Nebula'));
+    } else if (nebula.channels[c.key]) {
       name.append(nebulaBadge('This channel is on Nebula'));
     }
     const link = el('a', { href: channelHref(c.key), draggable: false }, img, name);
@@ -1079,10 +1255,10 @@ async function renderChannels(
     void saveAndRender({ channelOnlyNew: onlyNew });
   });
   const onlyNewBox = el('label', { className: 'sort-label' }, onlyNewInput, ' Only with new uploads');
-  const shownText =
-    channels.length === all.length
-      ? `${all.length} subscribed channels`
-      : `${channels.length} of ${all.length} subscribed channels`;
+  const total = followed.length
+    ? `${all.length} channels (${subscribed.length} subscribed on YouTube, ${followed.length} only followed on Nebula)`
+    : `${all.length} subscribed channels`;
+  const shownText = channels.length === all.length ? total : `${channels.length} of ${total}`;
   main.replaceChildren(
     el('div', { className: 'channels-layout' },
       tagSidebar(tags, all.map((c) => c.key)),
@@ -1160,12 +1336,154 @@ async function loadUploads(channelId: string, continuation?: string): Promise<vo
   backgroundRender();
 }
 
+/** The Nebula channel a page is about, when it's one you follow there and no YouTube channel is known by that name. */
+function followedChannel(key: string, videos: Record<string, StoredVideo>): NebulaChannel | undefined {
+  const slug = nebulaChannelSlug(key);
+  if (slug) {
+    return follows.find((c) => c.slug === slug) ?? { id: '', slug, title: slug };
+  }
+  // Clips you watched there only have the channel's name.
+  return resolveChannelId(key, videos) ? undefined : follows.find((c) => key === `name:${c.title}`);
+}
+
+/** Brings an opened channel's Nebula list up to date, once per visit. */
+function visitChannel(key: string): void {
+  if (visitedThisView === key) {
+    return;
+  }
+  visitedThisView = key;
+  void markChannelVisited(key);
+  void tell({ type: 'syncNebula', channel: key });
+}
+
+/** The page of a channel you follow on Nebula, without a YouTube subscription: all its clips there. */
+async function renderNebulaChannel(
+  channel: NebulaChannel,
+  videos: Record<string, StoredVideo>,
+  order: string[],
+  mayDraw: MayDraw,
+): Promise<void> {
+  const q = search.value.trim();
+  const key = nebulaChannelKey(channel.slug);
+  const listKey = `nebulaEpisodes:${channel.slug}`;
+  const list = (await browser.storage.local.get(listKey))[listKey] as NebulaEpisodes | undefined;
+  const tagState = await loadTags();
+  if (!mayDraw()) {
+    return;
+  }
+  visitChannel(key);
+  const items = (list?.items ?? []).map((c) => nebulaVideo(c)).filter((v) => !isNotInterested(v.videoId));
+  const unwatched = items.filter((v) => !isSeen(v.videoId, videos));
+  const ids = new Set((list?.items ?? []).flatMap((c) => idsOf(nebulaOnlyId(c.slug))));
+  const fromHistory = order
+    .map((id) => videos[id])
+    .filter((v): v is StoredVideo => !!v && (ids.has(v.videoId) || v.channelName === channel.title));
+
+  const head = el(
+    'div',
+    { className: 'channel-head' },
+    el('h2', { className: 'channel-title', textContent: channel.title }, starWidget(key)),
+    channelTabs(unwatched.length, items.length, fromHistory.length),
+  );
+  const links = el('p', { className: 'summary' },
+    el('a', { href: '#channels', textContent: '← All channels' }),
+    ' · ',
+    el('a', {
+      href: nebulaChannelUrl(channel.slug), target: '_blank', rel: 'noreferrer', textContent: 'Open on Nebula',
+    }),
+    ` · ${items.length} clips on Nebula, ${unwatched.length} not watched, ${fromHistory.length} in your history`);
+  // The YouTube channel by the same name, if it has come up anywhere.
+  const youtubeKey = Object.keys(nebula.channels).find(
+    (k) => k.startsWith('UC') && nebula.channels[k] === channel.slug,
+  );
+  if (youtubeKey) {
+    links.append(' · ', el('a', { href: channelHref(youtubeKey), textContent: 'Its YouTube channel' }));
+  }
+  const empty = list ? undefined : 'This channel’s clips haven’t been read from Nebula yet.';
+  const body = channelMode === 'history'
+    ? datedList(fromHistory.filter((v) => matchesQuery(v, q)), !!q, { showChannel: false, history: true })
+    : uploadList(channelMode === 'unwatched' ? unwatched : items, channel.title, videos, q, [], empty);
+  main.replaceChildren(head, channelTagEditor(key, tagState), links, ...body);
+}
+
+/** The Not watched, All uploads and Your history buttons of a channel page. */
+function channelTabs(unwatched: number, all: number, history: number): HTMLElement {
+  const tabs = el('div', { className: 'seg' });
+  for (const [mode, label] of [
+    ['unwatched', `Not watched (${unwatched})`],
+    ['all', `All uploads (${all})`],
+    ['history', `Your history (${history})`],
+  ] as const) {
+    const b = el('button', { className: mode === channelMode ? 'seg-on' : 'secondary', textContent: label });
+    b.addEventListener('click', () => {
+      channelMode = mode;
+      shown = PAGE_SIZE;
+      void render();
+    });
+    tabs.append(b);
+  }
+  return tabs;
+}
+
+/** A channel's clips with their buttons, and one that marks them all. `empty` is what to say if there are none. */
+function uploadList(
+  uploads: Video[],
+  channelName: string,
+  videos: Record<string, StoredVideo>,
+  q: string,
+  unmatched: Video[],
+  empty?: string,
+): Node[] {
+  const list = uploads.filter((v) => matchesQuery(v as StoredVideo, q));
+  const body: Node[] = [];
+  const ol = el('ol');
+  for (const v of list) {
+    const row = {
+      ...v,
+      channelName: v.channelName ?? channelName,
+      progressPercent: progressOf(v.videoId, videos, v.progressPercent),
+    };
+    ol.append(
+      videoRow(row, {
+        watched: isSeen(v.videoId, videos, v.progressPercent),
+        showChannel: false,
+        markable: true,
+        unmatched,
+      }),
+    );
+  }
+  if (channelMode === 'unwatched' && list.length > 1) {
+    const all = el('button', { className: 'secondary', textContent: `Mark all ${list.length} as watched` });
+    all.addEventListener('click', () => {
+      if (confirm(`Mark all ${list.length} videos in this list as watched? You can unmark them under All uploads.`)) {
+        void setMarked(list.map((v) => v.videoId), true);
+      }
+    });
+    body.push(el('div', { className: 'mark-all' }, all));
+  }
+  body.push(ol);
+  if (!list.length) {
+    const none = channelMode === 'unwatched' ? 'You’ve seen everything loaded so far.' : 'Nothing matches.';
+    body.push(el('p', { className: 'empty', textContent: empty ?? none }));
+  }
+  return body;
+}
+
 async function renderChannel(
   key: string,
   videos: Record<string, StoredVideo>,
   order: string[],
   mayDraw: MayDraw,
 ): Promise<void> {
+  if (nebulaChannelSlug(key) && !useNebula.checked) {
+    const off = 'This channel is on Nebula, which is turned off in Settings.';
+    main.replaceChildren(el('p', { className: 'empty', textContent: off }));
+    return;
+  }
+  const followed = followedChannel(key, videos);
+  if (followed) {
+    return renderNebulaChannel(followed, videos, order, mayDraw);
+  }
   const q = search.value.trim();
   const channelId = resolveChannelId(key, videos);
   const fromHistory = order
@@ -1204,13 +1522,21 @@ async function renderChannel(
     return;
   }
   const inCache = new Set(uploads?.items.map((i) => i.videoId));
-  const items: Video[] = [
+  const uploaded: Video[] = [
     ...feedItems.filter((f) => !inCache.has(f.videoId)),
     ...(uploads?.items ?? []).map((i) => ({ ...i, publishedAt: agoToTime(i.publishedText, uploads!.fetchedAt) })),
-  ].filter((v) => !notInterested[v.videoId]);
-  if (channelId && visitedThisView !== channelId) {
-    visitedThisView = channelId;
-    void markChannelVisited(channelId);
+  ].filter((v) => !isNotInterested(v.videoId));
+  const onlyHere = channelId
+    ? (nebulaOnly[channelId] ?? [])
+      .map((c) => nebulaVideo(c, channelId))
+      .filter((v) => !isNotInterested(v.videoId))
+    : [];
+  const items = mergeByDate(uploaded, onlyHere);
+  const unmatched = nebula.channels[channelId ?? key]
+    ? uploaded.filter((v) => !v.isShort && !nebula.clips[v.videoId])
+    : [];
+  if (channelId) {
+    visitChannel(channelId);
   }
   const unwatched = items.filter((v) => !isSeen(v.videoId, videos, v.progressPercent));
   const tagState = await loadTags();
@@ -1244,26 +1570,12 @@ async function renderChannel(
     );
   }
 
-  const nebulaRow = await nebulaLine(channelId ?? key, items);
+  const nebulaRow = await nebulaLine(channelId ?? key, uploaded, onlyHere.length);
   if (!mayDraw()) {
     return;
   }
 
-  const tabs = el('div', { className: 'seg' });
-  for (const [mode, label] of [
-    ['unwatched', `Not watched (${unwatched.length})`],
-    ['all', `All uploads (${items.length})`],
-    ['history', `Your history (${fromHistory.length})`],
-  ] as const) {
-    const b = el('button', { className: mode === channelMode ? 'seg-on' : 'secondary', textContent: label });
-    b.addEventListener('click', () => {
-      channelMode = mode;
-      shown = PAGE_SIZE;
-      void render();
-    });
-    tabs.append(b);
-  }
-  head.append(tabs);
+  head.append(channelTabs(unwatched.length, items.length, fromHistory.length));
 
   const body: Node[] = [];
   if (channelMode === 'history') {
@@ -1285,36 +1597,7 @@ async function renderChannel(
       }),
     );
   } else {
-    const list = (channelMode === 'unwatched' ? unwatched : items).filter((v) => matchesQuery(v as StoredVideo, q));
-    const ol = el('ol');
-    for (const v of list) {
-      const row = {
-        ...v,
-        channelName: v.channelName ?? name,
-        progressPercent: progressOf(v.videoId, videos, v.progressPercent),
-      };
-      ol.append(
-        videoRow(row, { watched: isSeen(v.videoId, videos, v.progressPercent), showChannel: false, markable: true }),
-      );
-    }
-    if (channelMode === 'unwatched' && list.length > 1) {
-      const all = el('button', { className: 'secondary', textContent: `Mark all ${list.length} as watched` });
-      all.addEventListener('click', () => {
-        if (confirm(`Mark all ${list.length} videos in this list as watched? You can unmark them under All uploads.`)) {
-          void setMarked(list.map((v) => v.videoId), true);
-        }
-      });
-      body.push(el('div', { className: 'mark-all' }, all));
-    }
-    body.push(ol);
-    if (!list.length) {
-      body.push(
-        el('p', {
-          className: 'empty',
-          textContent: channelMode === 'unwatched' ? 'You’ve seen everything loaded so far.' : 'Nothing matches.',
-        }),
-      );
-    }
+    body.push(...uploadList(channelMode === 'unwatched' ? unwatched : items, name, videos, q, unmatched));
     if (uploads?.continuation) {
       const older = el('button', {
         className: 'secondary more',
@@ -1329,7 +1612,10 @@ async function renderChannel(
 }
 
 /** On a channel page: its Nebula channel, with ways to correct a wrong or missing match. */
-async function nebulaLine(key: string, items: Video[]): Promise<HTMLElement | undefined> {
+async function nebulaLine(key: string, uploaded: Video[], only: number): Promise<HTMLElement | undefined> {
+  if (!useNebula.checked) {
+    return undefined;
+  }
   const got = await browser.storage.local.get(['nebula', 'nebulaOverrides']);
   const all = (got.nebula as NebulaDirectory | undefined)?.channels;
   if (!all?.length) {
@@ -1340,11 +1626,14 @@ async function nebulaLine(key: string, items: Video[]): Promise<HTMLElement | un
     status.textContent = slug ? 'Looking for this channel’s clips on Nebula…' : '';
     // The background script sees this change, reads the channel's clips and matches again.
     await browser.storage.local.set({ nebulaOverrides: { ...overrides, [key]: slug } });
+    if (slug) {
+      void tell({ type: 'syncNebula', channel: key });
+    }
   };
   const slug = nebula.channels[key];
   const line = el('p', { className: 'summary' });
   if (slug) {
-    const n = items.filter((v) => nebula.clips[v.videoId]).length;
+    const n = uploaded.filter((v) => nebula.clips[v.videoId]).length;
     const wrong = el('a', { href: '#', textContent: 'Not the same channel' });
     wrong.addEventListener('click', (e) => {
       e.preventDefault();
@@ -1358,7 +1647,8 @@ async function nebulaLine(key: string, items: Video[]): Promise<HTMLElement | un
         rel: 'noreferrer',
         textContent: all.find((c) => c.slug === slug)?.title ?? slug,
       }),
-      items.length ? `, with ${n} of these ${items.length} uploads found there · ` : ' · ',
+      uploaded.length ? `, with ${n} of these ${uploaded.length} YouTube uploads found there` : '',
+      only ? ` and ${only} ${only === 1 ? 'clip' : 'clips'} only on Nebula · ` : ' · ',
       wrong,
     );
     return line;
@@ -1452,8 +1742,8 @@ async function renderDiscover(
       ? undefined
       : (!!v.channelId && subIds.has(v.channelId)) || (!!v.channelName && subNames.has(v.channelName));
   // Clips you marked Not interested don't count as signals for what you like.
-  const signals = Object.fromEntries(Object.entries(videos).filter(([id]) => !notInterested[id]));
-  const liked = (likes?.order ?? []).map((id) => likes!.videos[id]).filter((v) => v && !notInterested[v.videoId]);
+  const signals = Object.fromEntries(Object.entries(videos).filter(([id]) => !isNotInterested(id)));
+  const liked = (likes?.order ?? []).map((id) => likes!.videos[id]).filter((v) => v && !isNotInterested(v.videoId));
   const tastes = channelTastes(signals, ratings, channelOf, liked);
   const seen = (v: { videoId: string; progressPercent?: number }) => isSeen(v.videoId, videos, v.progressPercent);
 
@@ -1754,7 +2044,7 @@ async function restore(data: Stored, done: string, undoable: boolean): Promise<v
     await render();
     return;
   }
-  await loadSettings();
+  await showSettings();
   await render();
   void checkNebula();
   if (!undoable) {
@@ -1830,9 +2120,21 @@ async function renderSettings(mayDraw: MayDraw): Promise<void> {
   }
   main.replaceChildren(
     el('section', { className: 'setting' },
-      el('h2', { textContent: 'Watching' }),
-      el('label', {}, preferNebula, ' Prefer Nebula'),
-      el('p', { className: 'hint', textContent: 'Open clips on Nebula when they’re there, otherwise on YouTube.' })),
+      el('h2', { textContent: 'Nebula' }),
+      el('label', {}, useNebula, ' Use Nebula'),
+      el('p', {
+        className: 'hint',
+        textContent: 'Show which clips are on Nebula, the ones that are only there, the channels you follow there, ' +
+          'and what you’ve watched there. When this is off, Tubarium asks Nebula nothing.',
+      }),
+      ...(useNebula.checked
+        ? [el('div', { className: 'sub-setting' },
+          el('label', {}, preferNebula, ' Prefer Nebula'),
+          el('p', {
+            className: 'hint',
+            textContent: 'Open clips on Nebula when they’re there, otherwise on YouTube.',
+          }))]
+        : [])),
     el('section', { className: 'setting' }, el('h2', { textContent: 'Backup' }), ...backup));
 }
 
@@ -1845,7 +2147,9 @@ let renderPending = false;
 
 function isBusy(): boolean {
   const a = document.activeElement;
-  const typing = a instanceof HTMLInputElement && main.contains(a) && a.type !== 'checkbox';
+  const typing =
+    (a instanceof HTMLInputElement && main.contains(a) && a.type !== 'checkbox') ||
+    (a instanceof HTMLSelectElement && a.classList.contains('same-clip'));
   const dragging =
     document.body.classList.contains('dragging-tag') || document.body.classList.contains('dragging-channel');
   return typing || dragging;
@@ -1928,11 +2232,11 @@ async function checkPermission(): Promise<boolean> {
   return ok;
 }
 
-/** Nebula is optional: without access, everything simply opens on YouTube. */
+/** Nebula is optional: turned off or without access, everything simply opens on YouTube. */
 async function checkNebula(): Promise<void> {
   const ok = await browser.permissions.contains(NEBULA);
-  grantNebulaBtn.hidden = ok || !preferNebula.checked;
-  if (ok) {
+  grantNebulaBtn.hidden = ok || !useNebula.checked;
+  if (ok && useNebula.checked) {
     void tell({ type: 'syncNebula' });
   }
 }
@@ -1945,7 +2249,11 @@ grantNebulaBtn.addEventListener('click', () => void grantNebula());
 
 // New matches arrive from the background script.
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !changes.nebulaMatches) {
+  const followedList = (k: string) => follows.some((c) => k === `nebulaEpisodes:${c.slug}`);
+  if (
+    area !== 'local' ||
+    !(changes.nebulaMatches || changes.nebulaOnly || changes.nebulaFollows || Object.keys(changes).some(followedList))
+  ) {
     return;
   }
   if (status.textContent?.startsWith('Looking for this channel’s clips')) {
@@ -2024,22 +2332,34 @@ search.addEventListener('input', () => {
   }, 150);
 });
 hideShorts.addEventListener('change', () => {
-  saveSettings();
+  void saveSettings();
   void render();
 });
 preferNebula.addEventListener('change', () => {
-  saveSettings();
-  void checkNebula();
+  void saveSettings();
   void render();
 });
-function saveSettings(): void {
-  void browser.storage.local.set({ settings: { hideShorts: hideShorts.checked, preferNebula: preferNebula.checked } });
+async function switchNebula(): Promise<void> {
+  // Saved first: the background script looks at the setting before it asks Nebula anything.
+  await saveSettings();
+  await render();
+  await checkNebula();
 }
-async function loadSettings(): Promise<void> {
-  const settings = (await browser.storage.local.get('settings')).settings as
-    { hideShorts?: boolean; preferNebula?: boolean } | undefined;
-  hideShorts.checked = !!settings?.hideShorts;
-  preferNebula.checked = settings?.preferNebula ?? true;
+useNebula.addEventListener('change', () => void switchNebula());
+
+function saveSettings(): Promise<void> {
+  const settings: Settings = {
+    hideShorts: hideShorts.checked,
+    useNebula: useNebula.checked,
+    preferNebula: preferNebula.checked,
+  };
+  return browser.storage.local.set({ settings });
+}
+async function showSettings(): Promise<void> {
+  const settings = await loadSettings();
+  hideShorts.checked = settings.hideShorts;
+  useNebula.checked = settings.useNebula;
+  preferNebula.checked = settings.preferNebula;
 }
 // Each page (History, Channels, one channel) remembers its search, tag filter, tab,
 // how far you scrolled and how many rows were shown, so Back returns you to where you were.
@@ -2107,7 +2427,7 @@ async function readBusy(): Promise<void> {
 
 async function init(): Promise<void> {
   $('version').textContent = `v${browser.runtime.getManifest().version}`;
-  await loadSettings();
+  await showSettings();
   const { lastSyncAt } = await browser.storage.local.get('lastSyncAt');
   void readBusy();
   const y = restoreViewState(currentHash);

@@ -1,7 +1,8 @@
-// Runs on nebula.tv, in the tab the extension opens during a sync. Reads your
-// Watch History the way Nebula's own Library page does, signed in as you. The
+// Runs on nebula.tv, in the tab the extension opens during a sync. Reads the channels
+// you follow and your Watch History the way Nebula's own Library page does, signed in as you. The
 // sign-in is only sent to Nebula, and never leaves this page or gets stored.
-import { patiently } from './nebulafetch.ts';
+import type { NebulaChannel } from './nebula.ts';
+import { patiently, toChannel, type NebulaItem } from './nebulafetch.ts';
 import { toPlay, type NebulaHistoryItem, type NebulaPlay, type NebulaProgress } from './nebulahistory.ts';
 
 const AUTH = 'https://users.api.nebula.app/api/v1/authorization/';
@@ -19,6 +20,8 @@ interface HistoryPage {
 export interface NebulaHistoryRead {
   signedIn: boolean;
   plays: NebulaPlay[];
+  /** The channels you follow, or undefined if they couldn't be read. */
+  follows?: NebulaChannel[];
   /** Entries whose progress couldn't be read. */
   skipped: number;
 }
@@ -27,6 +30,24 @@ export interface NebulaHistoryRead {
 const pageWorld = (globalThis as { content?: { fetch: typeof fetch } }).content;
 const pageFetch: typeof fetch = pageWorld?.fetch?.bind(pageWorld) ?? fetch.bind(globalThis);
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The channels you follow. Throws if it can't read all of them. */
+export async function readFollows(get: (url: string) => Promise<unknown>): Promise<NebulaChannel[]> {
+  const out: NebulaChannel[] = [];
+  let url: string | null = `${API}video_channels/?following=true&page_size=100`;
+  for (let n = 0; url && n < MAX_PAGES; n++) {
+    if (n) {
+      await pause(PAGE_DELAY_MS);
+    }
+    const page = (await get(url)) as { results?: NebulaItem[]; next?: string | null } | undefined;
+    if (!Array.isArray(page?.results)) {
+      throw new Error('Nebula’s list of channels had an unexpected format.');
+    }
+    out.push(...page.results.map(toChannel).filter((c) => c !== undefined));
+    url = page.next ?? null;
+  }
+  return out;
+}
 
 /**
  * `known` is slug -> time of the play we already have.
@@ -77,6 +98,13 @@ export async function readNebulaHistory(
     }
     return res.json();
   };
+
+  try {
+    result.follows = await readFollows(get);
+  } catch (e) {
+    // The history can still be read.
+    console.log('[Tubarium] Nebula: could not read the channels you follow', e);
+  }
 
   let url: string | null = `${API}video_episodes/?progress=any_progress&ordering=-progress&page_size=100`;
   for (let n = 0; url && n < MAX_PAGES; n++) {

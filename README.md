@@ -39,10 +39,21 @@ A clean, personal view of your YouTube watch history.
     then recent ones and channels you rated highly; at most two per channel, none from channels rated 1–2). Liked videos also
     count extra, and a channel whose videos you like ranks higher in both tabs. It reads what YouTube suggests next to each, and
     ranks what comes up next to several of them. **Only channels new to you** hides channels you follow or have watched.
-- **Nebula**: channels and clips that are also on Nebula get a **Nebula** badge. With **Prefer Nebula** ticked in **Settings** (the default),
+- **Nebula** is optional: **Use Nebula** in **Settings** turns it on or off. It's off when you first install Tubarium. When it's off,
+  Tubarium asks Nebula nothing, doesn't record what you watch there, and shows nothing from it except clips that are already in
+  your history. Turning it on again brings the rest back. When it's on, channels and clips that are also on Nebula get a **Nebula** badge. With **Prefer Nebula** ticked in **Settings** (the default),
   clicking such a clip opens it on Nebula, and **Watch on YouTube** next to it opens the YouTube version. Everything else opens on YouTube.
   - Nebula doesn't say which YouTube video a clip corresponds to. Channels are matched by name, and clips by title, length and date,
-    so a clip whose title was completely changed is missed and opens on YouTube. Point at the badge to see the clip's title on Nebula.
+    so a few clips with a completely different title are missed and open on YouTube. Point at the badge to see the clip's title on Nebula.
+    When the titles differ, a channel page has **Not the same clip** to take back a wrong match.
+  - **Channels you follow on Nebula** are on the **Channels** page too, even without a YouTube subscription. The page of such a channel
+    lists all its Nebula clips. **Sync** reads which ones you follow with your nebula.tv sign-in, together with your Watch History.
+  - **Clips that are only on Nebula** are in the channel's **Not watched** and **All uploads** lists, count as new uploads, and can be
+    marked as watched. They are the ones Nebula marks as its originals or as extras for its subscribers, and clips from the last 45 days
+    that have come out on Nebula first. Once such a clip is on YouTube too, the two become one, and what you marked still counts.
+    If one shows up twice because the titles are too different, pick its YouTube version with **Also on YouTube…**.
+    An older clip without that mark and without a match isn't listed, because it's nearly always on YouTube under another title.
+    Discover doesn't suggest Nebula-only clips, since Nebula gives no view counts.
   - A channel page shows its Nebula channel. **Not the same channel** removes a wrong match, and **Set its Nebula channel** adds a missing one.
   - What you watch on Nebula in this Firefox counts in your history here, with how far you got, if the clip has a match.
     YouTube itself doesn't learn about it.
@@ -51,9 +62,11 @@ A clean, personal view of your YouTube watch history.
     You need to be signed in to nebula.tv in this Firefox. It uses that sign-in in a background nebula.tv tab, and never stores it.
     A clip that's on both sites is one entry. One with no YouTube version found opens on Nebula.
   - The channel and clip lists come from Nebula's public data, read without signing in. If you see **Allow access to Nebula**, click it once.
-    **Sync** reads the new clips of all channels as one list, and a channel's full list only the first time. **Full sync** reads every
+    **Sync** reads clips of the channels you subscribe to on YouTube and the ones you follow on Nebula. Any other channel is read when you
+    open its page; until then its clips open on YouTube, and one you've watched on both sites can be in **History** twice.
+    New clips of all these channels come as one list, and a channel's full list is read only the first time. **Full sync** reads each
     channel's list again, which also picks up renamed clips; it goes slowly, because Nebula refuses more than about 30 requests a minute.
-- **Settings**: **Prefer Nebula**, and backups.
+- **Settings**: **Use Nebula**, **Prefer Nebula** under it, and backups.
   - **Save backup to file** writes everything the extension has stored (history, ratings, tags, marked clips, settings and the
     lists it has read) to `tubarium-backup-<date>.json` in your downloads. The file lists what you've watched, so keep it private.
   - **Restore from file…** checks the file, shows what's in it next to what you have now, and replaces your data once you confirm.

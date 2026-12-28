@@ -4,11 +4,12 @@ import type { HistoryItem } from './parse.ts';
 import { busyTasks, clearBusy, setBusy } from './busy.ts';
 import { setupDevReload } from './devreload.ts';
 import { makeQueue } from './queue.ts';
+import { loadSettings, setUpNewInstall } from './settings.ts';
 import { tell } from './tell.ts';
 import {
   applyNebulaHistory,
   fetchNebulaHistory,
-  NEBULA_ORIGINS,
+  mayUseNebula,
   nebulaPlay,
   nebulaProgressVideo,
   rematchSoon,
@@ -28,6 +29,11 @@ import {
 
 const APP_URL = browser.runtime.getURL('app.html');
 void setupDevReload();
+browser.runtime.onInstalled.addListener((details) => {
+  if (details.reason === 'install') {
+    void writeInTurn(setUpNewInstall);
+  }
+});
 
 async function openApp(): Promise<void> {
   const [existing] = await browser.tabs.query({ url: APP_URL });
@@ -67,7 +73,7 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (
     Object.keys(changes).some(
       (k) =>
-        ['subscriptions', 'subsFeed', 'discoverRelated', 'likes', 'nebulaOverrides'].includes(k) ||
+        ['subscriptions', 'subsFeed', 'discoverRelated', 'likes', 'nebulaOverrides', 'nebulaPairs'].includes(k) ||
         k.startsWith('channel:'),
     )
   ) {
@@ -131,10 +137,13 @@ browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     return;
   }
   if (msg.type === 'syncNebula') {
-    return syncNebula(!!msg.full);
+    return syncNebula(!!msg.full, msg.channel);
   }
   if (msg.type === 'nebulaWatched') {
     void writeInTurn(async () => {
+      if (!(await loadSettings()).useNebula) {
+        return;
+      }
       const event = await nebulaPlay(msg.slug, msg.at, msg.duration);
       if (event) {
         await recordWatch(event);
@@ -144,6 +153,9 @@ browser.runtime.onMessage.addListener((raw: unknown, sender) => {
   }
   if (msg.type === 'nebulaProgress') {
     void writeInTurn(async () => {
+      if (!(await loadSettings()).useNebula) {
+        return;
+      }
       const videoId = await nebulaProgressVideo(msg.slug, msg.duration);
       if (videoId) {
         await recordProgress(videoId, msg.percent);
@@ -193,12 +205,13 @@ function nebulaStatus(text: string): void {
 
 /** After a YouTube sync: reads your Nebula history in a background tab, refreshes the matches, and merges the two. */
 async function importNebula(full: boolean): Promise<void> {
-  if (importing || !(await browser.permissions.contains(NEBULA_ORIGINS))) {
+  if (importing || !(await mayUseNebula())) {
     return;
   }
   importing = true;
   let tabId: number | undefined;
   let text = '';
+  let noFollows = false;
   try {
     nebulaStatus('Reading your Nebula history…');
     setBusy('nebulaHistory', 'Reading your Nebula history…');
@@ -215,6 +228,7 @@ async function importNebula(full: boolean): Promise<void> {
     } else if (!got.plays.length && got.skipped) {
       text = 'Nebula history not read: its entries had an unexpected format.';
     }
+    noFollows = got.signedIn && !got.follows;
   } catch (e) {
     logError(e);
     text = `Reading your Nebula history failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -235,6 +249,9 @@ async function importNebula(full: boolean): Promise<void> {
       const { videos } = await loadAll();
       text = `${Object.values(videos).filter(lastPlayedOnNebula).length} clips ` +
         `in your history were last watched on Nebula.`;
+    }
+    if (noFollows) {
+      text += ' The channels you follow on Nebula couldn’t be read; the next sync tries again.';
     }
     if (failed === undefined) {
       text += ' Reading Nebula’s channel list failed; the next sync tries again.';
