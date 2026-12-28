@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const currentVersion = () => JSON.parse(readFileSync(join(import.meta.dirname, 'static/manifest.json'), 'utf8')).version;
+export const currentVersion = () =>
+  JSON.parse(readFileSync(join(import.meta.dirname, 'static/manifest.json'), 'utf8')).version;
 
 /** `want` is patch, minor, major, or an exact version that isn't older than `current`. */
 export function nextVersion(current, want) {

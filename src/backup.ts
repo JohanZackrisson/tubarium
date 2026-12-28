@@ -36,7 +36,10 @@ const isSwitch: Check = (v) => typeof v === 'boolean';
 const listOf = (check: Check): Check => (v) => Array.isArray(v) && v.every(check);
 const mapOf = (check: Check): Check => (v) => isObject(v) && Object.values(v).every(check);
 const isClip: Check = (v) => isObject(v) && isText(v.videoId) && (v.title === undefined || isText(v.title));
-const isRead = (check: (v: Record<string, unknown>) => boolean): Check => (v) => isObject(v) && isNumber(v.fetchedAt) && check(v);
+const isRead =
+  (check: (v: Record<string, unknown>) => boolean): Check =>
+  (v) =>
+    isObject(v) && isNumber(v.fetchedAt) && check(v);
 
 /** What each stored value has to look like for the pages to be able to show it. */
 const CHECKS: Record<string, Check> = {
@@ -61,13 +64,20 @@ const CHECKS: Record<string, Check> = {
   subsFeed: isRead((v) => listOf(isClip)(v.items)),
   discoverRelated: isRead((v) => listOf((s) => isObject(s) && isObject(s.seed) && listOf(isClip)(s.items))(v.sets)),
   nebula: isRead((v) => listOf((c) => isObject(c) && isText(c.slug) && isText(c.title))(v.channels)),
-  nebulaMatches: (v) => isObject(v) && mapOf(isText)(v.channels) && mapOf((c) => isObject(c) && isText(c.slug))(v.clips),
+  nebulaMatches: (v) =>
+    isObject(v) && mapOf(isText)(v.channels) && mapOf((c) => isObject(c) && isText(c.slug))(v.clips),
   nebulaOverrides: mapOf((v) => v === null || isText(v)),
-  nebulaHistory: isRead((v) => mapOf((p) => isObject(p) && isText(p.slug) && isText(p.title) && isNumber(p.at))(v.plays)),
+  nebulaHistory: isRead((v) =>
+    mapOf((p) => isObject(p) && isText(p.slug) && isText(p.title) && isNumber(p.at))(v.plays),
+  ),
 };
-/** Lists that are read again from YouTube or Nebula when missing. A bad one is left out instead of refusing the file. */
+/**
+ * Lists that are read again from YouTube or Nebula when missing.
+ * A bad one is left out instead of refusing the file.
+ */
 const CACHES = ['subsFeed', 'discoverRelated', 'nebula', 'nebulaMatches'];
-const isCache = (key: string) => CACHES.includes(key) || key.startsWith('channel:') || key.startsWith('nebulaEpisodes:');
+const isCache = (key: string) =>
+  CACHES.includes(key) || key.startsWith('channel:') || key.startsWith('nebulaEpisodes:');
 const isEpisode: Check = (v) => isObject(v) && isText(v.slug) && isText(v.title);
 
 function checkFor(key: string): Check | undefined {

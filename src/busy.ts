@@ -1,9 +1,13 @@
 // What the extension is loading right now, so every page can show that it's working.
 // The background script owns the list; pages mirror it.
-import type { BusyTask, Message } from './messages.ts';
+import type { BusyTask } from './messages.ts';
+import { tell } from './tell.ts';
 
 const HEARTBEAT_MS = 4000;
-/** Firefox can stop the background script at any time. A page that hears nothing for this long assumes the work stopped too. */
+/**
+ * Firefox can stop the background script at any time.
+ * A page that hears nothing for this long assumes the work stopped too.
+ */
 export const BUSY_STALE_MS = 15_000;
 
 const tasks = new Map<string, string>();
@@ -14,7 +18,7 @@ export function busyTasks(): BusyTask[] {
 }
 
 function broadcast(): void {
-  void browser.runtime.sendMessage({ type: 'busy', tasks: busyTasks() } satisfies Message).catch(() => {});
+  void tell({ type: 'busy', tasks: busyTasks() });
 }
 
 /** Starts a task, or changes what it says it's doing. */

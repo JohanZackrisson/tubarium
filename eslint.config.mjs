@@ -1,5 +1,6 @@
 // npm run eslint: finds likely mistakes in the code. (npm run lint is Mozilla's checker for the built add-on.)
 import js from '@eslint/js';
+import stylistic from '@stylistic/eslint-plugin';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -9,7 +10,17 @@ export default defineConfig(
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
   js.configs.recommended,
   {
+    plugins: { '@stylistic': stylistic },
     rules: {
+      // async/await with try/catch instead of .then(), .catch() and .finally()
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'CallExpression > MemberExpression.callee[property.name=/^(then|catch|finally)$/]',
+          message: 'Use await with try/catch instead.',
+        },
+      ],
+      '@stylistic/max-len': ['error', { code: 120 }],
       // Brackets around the body of every if, else, for and while, also when it's one line.
       curly: ['error', 'all'],
       // === instead of ==, except "== null", which also covers undefined.

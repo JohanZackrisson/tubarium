@@ -28,8 +28,15 @@ const pageWorld = (globalThis as { content?: { fetch: typeof fetch } }).content;
 const pageFetch: typeof fetch = pageWorld?.fetch?.bind(pageWorld) ?? fetch.bind(globalThis);
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** `known` is slug -> time of the play we already have. Unless `full`, stops at the first page that holds nothing newer. */
-export async function readNebulaHistory(known: Record<string, number>, full: boolean, onPage: (clips: number) => void): Promise<NebulaHistoryRead> {
+/**
+ * `known` is slug -> time of the play we already have.
+ * Unless `full`, stops at the first page that holds nothing newer.
+ */
+export async function readNebulaHistory(
+  known: Record<string, number>,
+  full: boolean,
+  onPage: (clips: number) => void,
+): Promise<NebulaHistoryRead> {
   const cookie = document.cookie.split('; ').find((c) => c.startsWith('nebula_auth.apiToken='));
   const result: NebulaHistoryRead = { signedIn: false, plays: [], skipped: 0 };
   if (!cookie) {
@@ -89,8 +96,10 @@ export async function readNebulaHistory(known: Record<string, number>, full: boo
     const missing = page.results.map((e) => e.id).filter((id) => id && !progress.has(id));
     for (let i = 0; i < missing.length; i += PROGRESS_BATCH) {
       const ids = missing.slice(i, i + PROGRESS_BATCH);
-      const got = (await get(`${API}video_episodes/engagement/?${new URLSearchParams({ ids: ids.join(','), page_size: String(PROGRESS_BATCH) })}`)) as
-        { results?: { id?: string; progress?: NebulaProgress }[] } | undefined;
+      const got = (await get(
+        `${API}video_episodes/engagement/?` +
+        `${new URLSearchParams({ ids: ids.join(','), page_size: String(PROGRESS_BATCH) })}`,
+      )) as { results?: { id?: string; progress?: NebulaProgress }[] } | undefined;
       for (const r of got?.results ?? []) {
         if (r?.id && r.progress) {
           progress.set(r.id, r.progress);

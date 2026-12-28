@@ -264,7 +264,9 @@ function findKey(node: unknown, key: string, pred: (v: unknown) => boolean = () 
 
 /** The resume-bar percentage in a thumbnail's overlays, in either of YouTube's formats. */
 function percentIn(node: unknown): number | undefined {
-  const v = findKey(node, 'percentDurationWatched', (x) => typeof x === 'number') ?? findKey(node, 'startPercent', (x) => typeof x === 'number');
+  const v =
+    findKey(node, 'percentDurationWatched', (x) => typeof x === 'number') ??
+    findKey(node, 'startPercent', (x) => typeof x === 'number');
   return typeof v === 'number' ? Math.max(0, Math.min(100, Math.round(v))) : undefined;
 }
 
@@ -325,7 +327,9 @@ function fromLockup(r: Lockup | undefined): HistoryItem | undefined {
 }
 
 function fromShortsLockup(r: ShortsLockup | undefined): HistoryItem | undefined {
-  const videoId = r?.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ?? (findKey(r, 'videoId', (v) => typeof v === 'string') as string | undefined);
+  const videoId =
+    r?.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ??
+    (findKey(r, 'videoId', (v) => typeof v === 'string') as string | undefined);
   if (!r || !videoId) {
     return undefined;
   }

@@ -7,7 +7,10 @@ export const API = 'https://content.api.nebula.app';
 const DAY = 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 40;
-/** Nebula refused requests at roughly 30 a minute (tested 28 Dec 2026). A few may go quickly, the rest keep below that. */
+/**
+ * Nebula refused requests at roughly 30 a minute (tested 28 Dec 2026).
+ * A few may go quickly, the rest keep below that.
+ */
 const QUICK_REQUESTS = 10;
 const QUICK_GAP_MS = 250;
 const SLOW_GAP_MS = 3500;
@@ -16,19 +19,36 @@ const MAX_TRIES = 4;
 const MAX_WAIT_MS = 90_000;
 /** All of Nebula publishes about 16 clips a day; only used to choose the cheapest way to catch up. */
 const CLIPS_PER_DAY = 16;
-/** Look back a little further than needed, for clips that show up after their official time or are renamed soon after. */
+/**
+ * Look back a little further than needed, for clips that show up after their
+ * official time or are renamed soon after.
+ */
 const OVERLAP_MS = 3 * DAY;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** How long a "too many requests" answer asks us to wait. Pages on nebula.tv can't see the header, so the text counts too. */
+/**
+ * How long a "too many requests" answer asks us to wait.
+ * Pages on nebula.tv can't see the header, so the text counts too.
+ */
 async function askedToWait(res: Response): Promise<number> {
-  const seconds = Number(res.headers.get('retry-after')) || Number((await res.text().catch(() => '')).match(/in (\d+) second/)?.[1]) || 20;
-  return (seconds + 1) * 1000;
+  let seconds = Number(res.headers.get('retry-after'));
+  if (!seconds) {
+    try {
+      seconds = Number((await res.text()).match(/in (\d+) second/)?.[1]);
+    } catch {
+      // The text couldn't be read either.
+    }
+  }
+  return ((seconds || 20) + 1) * 1000;
 }
 
 /** Sends a request, and sends it again after the wait Nebula asks for if it answers "too many requests". */
-export async function patiently(send: () => Promise<Response>, onWait: (ms: number) => void = () => {}, wait = sleep): Promise<Response> {
+export async function patiently(
+  send: () => Promise<Response>,
+  onWait: (ms: number) => void = () => {},
+  wait = sleep,
+): Promise<Response> {
   for (let n = 1; ; n++) {
     const res = await send();
     if (res.status !== 429 || n >= MAX_TRIES) {
@@ -65,7 +85,10 @@ interface Page {
 export type Get = (url: string) => Promise<Page>;
 
 /** A reader that spaces its requests out. */
-export function nebulaReader(onWait: (ms: number) => void, deps = { fetch: ((url, init) => fetch(url, init)) as typeof fetch, wait: sleep, now: Date.now }): Get {
+export function nebulaReader(
+  onWait: (ms: number) => void,
+  deps = { fetch: ((url, init) => fetch(url, init)) as typeof fetch, wait: sleep, now: Date.now },
+): Get {
   let sent: number[] = [];
   const spaced = async (url: string, init: RequestInit) => {
     const now = deps.now();
@@ -83,7 +106,8 @@ export function nebulaReader(onWait: (ms: number) => void, deps = { fetch: ((url
     if (!url.startsWith(`${API}/`)) {
       throw new Error('Unexpected address from Nebula.');
     }
-    // With "no-cache", Firefox sends the ETag of the copy it has, and Nebula answers with nothing if that's still right.
+    // With "no-cache", Firefox sends the ETag of the copy it has,
+    // and Nebula answers with nothing if that's still right.
     const res = await patiently(() => spaced(url, { credentials: 'omit', cache: 'no-cache' }), onWait, deps.wait);
     if (!res.ok) {
       throw new Error(`Nebula answered ${res.status}.`);
@@ -100,10 +124,18 @@ function toEpisode(e: NebulaItem | undefined): NebulaEpisode | undefined {
   if (!e?.slug || !e.title) {
     return undefined;
   }
-  return { slug: e.slug, title: e.title, duration: e.duration || undefined, publishedAt: Date.parse(e.published_at ?? '') || undefined };
+  return {
+    slug: e.slug,
+    title: e.title,
+    duration: e.duration || undefined,
+    publishedAt: Date.parse(e.published_at ?? '') || undefined,
+  };
 }
 
-export async function readDirectory(get: Get, now = Date.now): Promise<{ fetchedAt: number; channels: NebulaChannel[] }> {
+export async function readDirectory(
+  get: Get,
+  now = Date.now,
+): Promise<{ fetchedAt: number; channels: NebulaChannel[] }> {
   const fetchedAt = now();
   const channels: NebulaChannel[] = [];
   let url: string | null = `${API}/video_channels/?page_size=${PAGE_SIZE}`;
@@ -122,15 +154,24 @@ export async function readDirectory(get: Get, now = Date.now): Promise<{ fetched
 /** New versions of clips replace old ones; newest first. */
 function merge(fresh: NebulaEpisode[], old: NebulaEpisode[]): NebulaEpisode[] {
   const slugs = new Set(fresh.map((e) => e.slug));
-  return [...fresh, ...old.filter((e) => !slugs.has(e.slug))].sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0));
+  return [...fresh, ...old.filter((e) => !slugs.has(e.slug))].sort(
+    (a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0),
+  );
 }
 
 /** One channel's clips. Stops once it reaches clips in `known`; without any, it reads them all. */
-export async function readChannel(get: Get, channel: NebulaChannel, known: NebulaEpisode[] = [], now = Date.now): Promise<NebulaEpisodes> {
+export async function readChannel(
+  get: Get,
+  channel: NebulaChannel,
+  known: NebulaEpisode[] = [],
+  now = Date.now,
+): Promise<NebulaEpisodes> {
   const fetchedAt = now();
   const old = new Set(known.map((e) => e.slug));
   const fresh: NebulaEpisode[] = [];
-  let url: string | null = `${API}/video_channels/${encodeURIComponent(channel.id)}/video_episodes/?ordering=-published_at&page_size=${PAGE_SIZE}`;
+  let url: string | null =
+    `${API}/video_channels/${encodeURIComponent(channel.id)}` +
+    `/video_episodes/?ordering=-published_at&page_size=${PAGE_SIZE}`;
   for (let n = 0; url && n < MAX_PAGES; n++) {
     const page: Page = await get(url);
     for (const r of page.results) {
@@ -162,7 +203,10 @@ export function planCatchUp(lastRead: Record<string, number>, now: number): { si
       best = { requests: k + pages, k };
     }
   });
-  return { since: best.k < byAge.length ? byAge[best.k][1] - OVERLAP_MS : undefined, alone: byAge.slice(0, best.k).map(([slug]) => slug) };
+  return {
+    since: best.k < byAge.length ? byAge[best.k][1] - OVERLAP_MS : undefined,
+    alone: byAge.slice(0, best.k).map(([slug]) => slug),
+  };
 }
 
 /**
@@ -171,7 +215,9 @@ export function planCatchUp(lastRead: Record<string, number>, now: number): { si
  */
 export async function readNewClips(get: Get, since: number): Promise<Map<string, NebulaEpisode[]>> {
   const out = new Map<string, NebulaEpisode[]>();
-  let url: string | null = `${API}/video_episodes/?ordering=-published_at&page_size=${PAGE_SIZE}&published_at_after=${encodeURIComponent(new Date(since).toISOString())}`;
+  let url: string | null =
+    `${API}/video_episodes/?ordering=-published_at&page_size=${PAGE_SIZE}&` +
+    `published_at_after=${encodeURIComponent(new Date(since).toISOString())}`;
   for (let n = 0; url; n++) {
     if (n >= MAX_PAGES) {
       throw new Error('Nebula’s list of new clips was longer than expected.');
@@ -198,6 +244,10 @@ export async function readNewClips(get: Get, since: number): Promise<Map<string,
   return out;
 }
 
-export function withNewClips(old: NebulaEpisodes, fresh: NebulaEpisode[] | undefined, fetchedAt: number): NebulaEpisodes {
+export function withNewClips(
+  old: NebulaEpisodes,
+  fresh: NebulaEpisode[] | undefined,
+  fetchedAt: number,
+): NebulaEpisodes {
   return { fetchedAt, items: fresh?.length ? merge(fresh, old.items) : old.items };
 }

@@ -19,7 +19,8 @@ const API = process.env.AMO_BASE_URL ?? 'https://addons.mozilla.org/api/v5/';
 const KEYCHAIN = ['-a', 'web-ext', '-s', `Tubarium: ${new URL(API).host}`];
 const KEY_PAGE = 'https://addons.mozilla.org/developers/addon/api/key/';
 const HUB = 'https://addons.mozilla.org/developers/addons';
-const ADDON_ID = JSON.parse(readFileSync(join(root, 'static/manifest.json'), 'utf8')).browser_specific_settings.gecko.id;
+const ADDON_ID = JSON.parse(readFileSync(join(root, 'static/manifest.json'), 'utf8')).browser_specific_settings.gecko
+  .id;
 
 // ---------- Questions ----------
 
@@ -57,7 +58,10 @@ function savedKeys() {
     return;
   }
   try {
-    const saved = execFileSync('security', ['find-generic-password', ...KEYCHAIN, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const saved = execFileSync('security', ['find-generic-password', ...KEYCHAIN, '-w'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
     const [key, secret] = saved.trim().split(' ');
     return key && secret ? { key, secret } : undefined;
   } catch {
@@ -73,7 +77,11 @@ function saveKeys({ key, secret }) {
   const command = ['add-generic-password', '-U', ...KEYCHAIN, '-w', `${key} ${secret}`].map((a) => `"${a}"`).join(' ');
   spawnSync('security', ['-i'], { input: `${command}\n`, stdio: ['pipe', 'ignore', 'ignore'] });
   const saved = savedKeys();
-  console.log(saved?.key === key && saved.secret === secret ? 'Saved the keys in your Keychain.\n' : "Couldn't save the keys in your Keychain, so you'll be asked again next time.\n");
+  console.log(
+    saved?.key === key && saved.secret === secret
+      ? 'Saved the keys in your Keychain.\n'
+      : "Couldn't save the keys in your Keychain, so you'll be asked again next time.\n",
+  );
 }
 
 /** Keys that Mozilla accepts, and the versions it has. */
@@ -113,14 +121,16 @@ async function signIn() {
 function token({ key, secret }) {
   const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
-  const body = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ iss: key, jti: randomUUID(), iat: now, exp: now + 60 })}`;
+  const claims = { iss: key, jti: randomUUID(), iat: now, exp: now + 60 };
+  const body = `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}`;
   return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`;
 }
 
 /** Every version Mozilla has of Tubarium, or nothing if it refuses the keys. */
 async function mozillaVersions(keys) {
   const found = [];
-  let url = new URL(`addons/addon/${encodeURIComponent(ADDON_ID)}/versions/?filter=all_with_unlisted&page_size=50`, API).href;
+  let url = new URL(`addons/addon/${encodeURIComponent(ADDON_ID)}/versions/?filter=all_with_unlisted&page_size=50`, API)
+    .href;
   while (url) {
     if (new URL(url).origin !== new URL(API).origin) {
       throw new Error('Unexpected address from Mozilla.');
@@ -138,7 +148,10 @@ async function mozillaVersions(keys) {
       throw new Error(`These keys belong to a Mozilla account that doesn't own Tubarium (${ADDON_ID}).`);
     }
     if (res.status === 404) {
-      throw new Error(`Mozilla doesn't have Tubarium (${ADDON_ID}) yet. Submit the first version at ${HUB}, using the files from npm run release.`);
+      throw new Error(
+        `Mozilla doesn't have Tubarium (${ADDON_ID}) yet. ` +
+        `Submit the first version at ${HUB}, using the files from npm run release.`,
+      );
     }
     if (!res.ok) {
       throw new Error(`Mozilla's site answered ${res.status}. Try again later.`);
@@ -172,28 +185,68 @@ async function publish() {
     throw new Error(`Mozilla already has ${version}, and takes each version only once.`);
   }
 
-  const built = spawnSync(process.execPath, ['release.mjs', version, '--for-publish'], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] });
+  const built = spawnSync(process.execPath, ['release.mjs', version, '--for-publish'], {
+    cwd: root,
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
   if (built.status !== 0) {
     throw new Error('The new version could not be built; see above.');
   }
 
   const answer = await ask(`\nUpload Tubarium ${version} to Mozilla, for everyone to install? [y/N] `);
   if (!/^y(es)?$/i.test(answer)) {
-    console.log(`\nNot uploaded. The files are in release/${version}/, and npm run publish will offer ${version} again.`);
+    console.log(
+      `\nNot uploaded. The files are in release/${version}/, and npm run publish will offer ${version} again.`,
+    );
     return;
   }
 
   const source = `release/${version}/tubarium-${version}-source.zip`;
-  const sent = spawnSync(process.execPath, [
-    webExt, 'sign', '--source-dir', 'dist', '--artifacts-dir', `release/${version}`, '--channel', 'listed',
-    '--upload-source-code', source, '--approval-timeout', '0', '--amo-base-url', API, '--no-input', '--no-config-discovery',
-  ], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, WEB_EXT_API_KEY: keys.key, WEB_EXT_API_SECRET: keys.secret } });
+  const sent = spawnSync(
+    process.execPath,
+    [
+      webExt,
+      'sign',
+      '--source-dir',
+      'dist',
+      '--artifacts-dir',
+      `release/${version}`,
+      '--channel',
+      'listed',
+      '--upload-source-code',
+      source,
+      '--approval-timeout',
+      '0',
+      '--amo-base-url',
+      API,
+      '--no-input',
+      '--no-config-discovery',
+    ],
+    {
+      cwd: root,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      env: { ...process.env, WEB_EXT_API_KEY: keys.key, WEB_EXT_API_SECRET: keys.secret },
+    },
+  );
   if (sent.status !== 0) {
-    const now = await mozillaVersions(keys).catch(() => undefined);
-    if (now?.includes(version)) {
-      throw new Error(`Mozilla has ${version}, but the source code didn't get there. Open that version at ${HUB} and upload ${source}.`);
+    let now;
+    try {
+      now = await mozillaVersions(keys);
+    } catch {
+      // Mozilla's site can't be reached, so the message below says to check there.
     }
-    throw new Error(`The upload failed; see above. ${now ? `Mozilla doesn't have ${version}, so you can run this again.` : `Check at ${HUB} whether ${version} is there.`}`);
+    if (now?.includes(version)) {
+      throw new Error(
+        `Mozilla has ${version}, but the source code didn't get there. ` +
+        `Open that version at ${HUB} and upload ${source}.`,
+      );
+    }
+    throw new Error(
+      `The upload failed; see above. ` +
+      (now
+        ? `Mozilla doesn't have ${version}, so you can run this again.`
+        : `Check at ${HUB} whether ${version} is there.`),
+    );
   }
 
   console.log(`

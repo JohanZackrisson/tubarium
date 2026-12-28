@@ -1,22 +1,50 @@
 // Background side of Nebula: reads Nebula's public channel and episode lists
 // (no sign-in) and works out which of your YouTube clips are there too.
-import type { ChannelUploads, Likes, StoredRelated, StoredVideo, SubsFeed, Subscriptions, WatchEvent } from './messages.ts';
+import type {
+  ChannelUploads,
+  Likes,
+  StoredRelated,
+  StoredVideo,
+  SubsFeed,
+  Subscriptions,
+  WatchEvent,
+} from './messages.ts';
 import type { HistoryItem } from './parse.ts';
 import { channelKey } from './channels.ts';
 import { applyPlays, nebulaOnlySlug, type NebulaPlay } from './nebulahistory.ts';
 import type { NebulaHistoryRead } from './nebularead.ts';
 import { clearBusy, setBusy } from './busy.ts';
+import { makeQueue } from './queue.ts';
 import { loadAll } from './storage.ts';
 import { agoToTime } from './dates.ts';
-import { API, nebulaReader, planCatchUp, readChannel, readDirectory, readNewClips, withNewClips } from './nebulafetch.ts';
-import { channelMatcher, matchClips, type Clip, type NebulaChannel, type NebulaDirectory, type NebulaEpisodes, type NebulaMatches, type NebulaOverrides } from './nebula.ts';
+import {
+  API,
+  nebulaReader,
+  planCatchUp,
+  readChannel,
+  readDirectory,
+  readNewClips,
+  withNewClips,
+} from './nebulafetch.ts';
+import {
+  channelMatcher,
+  matchClips,
+  type Clip,
+  type NebulaChannel,
+  type NebulaDirectory,
+  type NebulaEpisodes,
+  type NebulaMatches,
+  type NebulaOverrides,
+} from './nebula.ts';
 
 export const NEBULA_ORIGINS = { origins: ['https://nebula.tv/*', `${API}/*`] };
 const DIRECTORY_MS = 24 * 60 * 60 * 1000;
 const EPISODES_MS = 60 * 60 * 1000;
 
 const log = (...args: unknown[]) => console.log('[Tubarium] Nebula:', ...args);
-const get = nebulaReader((ms) => setBusy('nebula', `Nebula asked to slow down; going on in ${Math.round(ms / 1000)} seconds…`));
+const get = nebulaReader((ms) =>
+  setBusy('nebula', `Nebula asked to slow down; going on in ${Math.round(ms / 1000)} seconds…`),
+);
 
 interface KnownChannel {
   name?: string;
@@ -95,7 +123,11 @@ function collect(got: Record<string, unknown>): Map<string, KnownChannel> {
   return out;
 }
 
-function matchChannels(known: Map<string, KnownChannel>, dir: NebulaDirectory, overrides: NebulaOverrides): Map<string, NebulaChannel> {
+function matchChannels(
+  known: Map<string, KnownChannel>,
+  dir: NebulaDirectory,
+  overrides: NebulaOverrides,
+): Map<string, NebulaChannel> {
   const find = channelMatcher(dir.channels);
   const bySlug = new Map(dir.channels.map((c) => [c.slug, c]));
   const out = new Map<string, NebulaChannel>();
@@ -131,12 +163,23 @@ async function rematch(): Promise<void> {
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-let syncing: Promise<number> | undefined;
+const oneSyncAtATime = makeQueue();
 
-/** Matches again shortly, once a burst of storage changes has settled, fetching episodes for channels that are new to it. */
+/**
+ * Matches again shortly, once a burst of storage changes has settled,
+ * fetching episodes for channels that are new to it.
+ */
 export function rematchSoon(): void {
   clearTimeout(timer);
-  timer = setTimeout(() => void syncNebula(false).catch((e) => log(e)), 1000);
+  timer = setTimeout(() => void rematchNow(), 1000);
+}
+
+async function rematchNow(): Promise<void> {
+  try {
+    await syncNebula(false);
+  } catch (e) {
+    log(e);
+  }
 }
 
 /**
@@ -145,9 +188,7 @@ export function rematchSoon(): void {
  */
 export function syncNebula(full: boolean): Promise<number> {
   // A request during a run waits for it, then runs with what has changed since.
-  const run = (syncing ?? Promise.resolve(0)).catch(() => 0).then(() => doSync(full));
-  syncing = run;
-  return run;
+  return oneSyncAtATime(() => doSync(full));
 }
 
 async function doSync(full: boolean): Promise<number> {
@@ -167,18 +208,28 @@ async function doSync(full: boolean): Promise<number> {
     return await refreshClips(new Map([...mine.values()].map((c) => [c.slug, c])), got, full);
   } finally {
     // Even if Nebula couldn't be reached, match against what's stored.
-    await rematch().finally(() => clearBusy('nebula'));
+    try {
+      await rematch();
+    } finally {
+      clearBusy('nebula');
+    }
   }
 }
 
 /** Brings the clip lists of `channels` up to date. Returns how many couldn't be read. */
-async function refreshClips(channels: Map<string, NebulaChannel>, got: Record<string, unknown>, full: boolean): Promise<number> {
+async function refreshClips(
+  channels: Map<string, NebulaChannel>,
+  got: Record<string, unknown>,
+  full: boolean,
+): Promise<number> {
   const keyOf = (slug: string) => `nebulaEpisodes:${slug}`;
   const stored = (slug: string) => got[keyOf(slug)] as NebulaEpisodes | undefined;
   const now = Date.now();
   // Channels that are new to us, and all of them in a full sync, are read one by one.
   const whole = [...channels.keys()].filter((slug) => full || !stored(slug));
-  const old = [...channels.keys()].filter((slug) => !full && stored(slug) && now - stored(slug)!.fetchedAt >= EPISODES_MS);
+  const old = [...channels.keys()].filter(
+    (slug) => !full && stored(slug) && now - stored(slug)!.fetchedAt >= EPISODES_MS,
+  );
   const { since, alone } = planCatchUp(Object.fromEntries(old.map((slug) => [slug, stored(slug)!.fetchedAt])), now);
 
   let failed = 0;
@@ -188,7 +239,9 @@ async function refreshClips(channels: Map<string, NebulaChannel>, got: Record<st
     try {
       const fresh = await readNewClips(get, since);
       // As of when it was asked for, so a clip published meanwhile is still new next time.
-      await browser.storage.local.set(Object.fromEntries(together.map((slug) => [keyOf(slug), withNewClips(stored(slug)!, fresh.get(slug), now)])));
+      await browser.storage.local.set(
+        Object.fromEntries(together.map((slug) => [keyOf(slug), withNewClips(stored(slug)!, fresh.get(slug), now)])),
+      );
       log('read new clips of', together.length, 'channels in one list');
     } catch (e) {
       failed += together.length;
@@ -199,7 +252,9 @@ async function refreshClips(channels: Map<string, NebulaChannel>, got: Record<st
     const channel = channels.get(slug)!;
     setBusy('nebula', `Reading ${channel.title}’s clips on Nebula…`);
     try {
-      await browser.storage.local.set({ [keyOf(slug)]: await readChannel(get, channel, full ? [] : stored(slug)?.items) });
+      await browser.storage.local.set({
+        [keyOf(slug)]: await readChannel(get, channel, full ? [] : stored(slug)?.items),
+      });
     } catch (e) {
       failed++;
       log('could not read', slug, e);
@@ -223,7 +278,9 @@ export async function nebulaProgressVideo(slug: string, duration: number): Promi
       return undefined;
     }
   }
-  return Object.entries((got.nebulaMatches as NebulaMatches | undefined)?.clips ?? {}).find(([, c]) => c.slug === slug)?.[0];
+  return Object.entries((got.nebulaMatches as NebulaMatches | undefined)?.clips ?? {}).find(
+    ([, c]) => c.slug === slug,
+  )?.[0];
 }
 
 /** Your play on Nebula as a play of the matching YouTube clip, if there is one. */
@@ -235,7 +292,16 @@ export async function nebulaPlay(slug: string, at: number, duration: number): Pr
   for (const { clips } of collect(await browser.storage.local.get(null)).values()) {
     const v = clips.get(videoId);
     if (v) {
-      return { videoId, at, isShort: false, title: v.title, channelName: v.channelName, channelId: v.channelId, duration: v.duration, via: 'nebula' };
+      return {
+        videoId,
+        at,
+        isShort: false,
+        title: v.title,
+        channelName: v.channelName,
+        channelId: v.channelId,
+        duration: v.duration,
+        via: 'nebula',
+      };
     }
   }
   return undefined;
@@ -255,7 +321,13 @@ export async function applyNebulaHistory(): Promise<number> {
     return 0;
   }
   const { videos, order } = await loadAll();
-  const next = applyPlays(videos, order, plays, (got.nebulaMatches as NebulaMatches | undefined) ?? { channels: {}, clips: {} }, Date.now());
+  const next = applyPlays(
+    videos,
+    order,
+    plays,
+    (got.nebulaMatches as NebulaMatches | undefined) ?? { channels: {}, clips: {} },
+    Date.now(),
+  );
   if (!next) {
     return 0;
   }
@@ -264,7 +336,10 @@ export async function applyNebulaHistory(): Promise<number> {
 }
 
 /** Reads your Nebula history through `read`, which asks a nebula.tv tab, and stores it. */
-export async function fetchNebulaHistory(full: boolean, read: (known: Record<string, number>, full: boolean) => Promise<NebulaHistoryRead>): Promise<NebulaHistoryRead> {
+export async function fetchNebulaHistory(
+  full: boolean,
+  read: (known: Record<string, number>, full: boolean) => Promise<NebulaHistoryRead>,
+): Promise<NebulaHistoryRead> {
   const old = (await browser.storage.local.get('nebulaHistory')).nebulaHistory as NebulaHistory | undefined;
   const known = Object.fromEntries(Object.values(old?.plays ?? {}).map((p) => [p.slug, p.at]));
   // The first time there's nothing to stop at, so it reads everything.

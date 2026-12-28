@@ -31,7 +31,9 @@ if (dev) {
     clearTimeout(timer);
     timer = setTimeout(() => { copyStatic(); stamp(); console.log('static/ copied'); }, 100);
   });
-  console.log('Watching src/ and static/. Load dist/manifest.json once in about:debugging; after that it reloads itself.');
+  console.log(
+    'Watching src/ and static/. Load dist/manifest.json once in about:debugging; after that it reloads itself.',
+  );
 } else {
   await ctx.rebuild();
   await ctx.dispose();

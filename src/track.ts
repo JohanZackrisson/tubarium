@@ -1,6 +1,7 @@
 // Records the exact time you start watching a video in this Firefox.
 // A play counts once it has run for a few seconds, once per video per page view.
-import type { Message, WatchEvent } from './messages.ts';
+import type { WatchEvent } from './messages.ts';
+import { tell } from './tell.ts';
 
 const COUNT_AFTER_MS = 5000;
 
@@ -14,9 +15,16 @@ function currentVideo(): { videoId: string; isShort: boolean } | undefined {
 }
 
 function pageDetails(): Pick<WatchEvent, 'title' | 'channelName' | 'channelId'> {
-  const title = document.querySelector('ytd-watch-metadata h1')?.textContent?.trim() || document.title.replace(/ - YouTube$/, '').trim() || undefined;
-  const owner = document.querySelector<HTMLAnchorElement>('ytd-watch-metadata ytd-channel-name a, ytd-video-owner-renderer ytd-channel-name a');
-  const channelId = document.querySelector<HTMLMetaElement>('meta[itemprop="channelId"]')?.content || owner?.href.match(/\/channel\/(UC[\w-]+)/)?.[1];
+  const title =
+    document.querySelector('ytd-watch-metadata h1')?.textContent?.trim() ||
+    document.title.replace(/ - YouTube$/, '').trim() ||
+    undefined;
+  const owner = document.querySelector<HTMLAnchorElement>(
+    'ytd-watch-metadata ytd-channel-name a, ytd-video-owner-renderer ytd-channel-name a',
+  );
+  const channelId =
+    document.querySelector<HTMLMetaElement>('meta[itemprop="channelId"]')?.content ||
+    owner?.href.match(/\/channel\/(UC[\w-]+)/)?.[1];
   return { title, channelName: owner?.textContent?.trim() || undefined, channelId };
 }
 
@@ -44,7 +52,7 @@ export function setupWatchTracking(): void {
           }
           counted.add(cur.videoId);
           const event: WatchEvent = { ...cur, at: startedAt, ...pageDetails() };
-          void browser.runtime.sendMessage({ type: 'watched', event } satisfies Message).catch(() => {});
+          void tell({ type: 'watched', event });
         }, COUNT_AFTER_MS),
       };
     },
@@ -72,7 +80,7 @@ export function setupWatchTracking(): void {
       return;
     }
     lastSent.set(cur.videoId, percent);
-    void browser.runtime.sendMessage({ type: 'watchProgress', videoId: cur.videoId, percent } satisfies Message).catch(() => {});
+    void tell({ type: 'watchProgress', videoId: cur.videoId, percent });
   };
   window.setInterval(sendProgress, 10_000);
   document.addEventListener('pause', sendProgress, true);

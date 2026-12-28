@@ -31,7 +31,14 @@ export function parseViews(text: string | undefined): number | undefined {
   if (!Number.isFinite(n)) {
     return undefined;
   }
-  const mult = unit === 'k' || unit === 'tn' ? 1e3 : unit === 'm' || unit === 'mn' ? 1e6 : unit === 'b' || unit === 'md' || unit === 'mdr' ? 1e9 : 1;
+  const mult =
+    unit === 'k' || unit === 'tn'
+      ? 1e3
+      : unit === 'm' || unit === 'mn'
+        ? 1e6
+        : unit === 'b' || unit === 'md' || unit === 'mdr'
+          ? 1e9
+          : 1;
   return Math.round(n * mult);
 }
 
@@ -80,7 +87,11 @@ export function channelTastes(
   }
   const out = new Map<string, ChannelTaste>();
   for (const [key, a] of acc) {
-    out.set(key, { rating: ratings[key], watched: a.watched, finishRate: a.withProgress >= 3 ? a.finished / a.withProgress : undefined });
+    out.set(key, {
+      rating: ratings[key],
+      watched: a.watched,
+      finishRate: a.withProgress >= 3 ? a.finished / a.withProgress : undefined,
+    });
   }
   for (const [key, rating] of Object.entries(ratings)) {
     if (!out.has(key)) {

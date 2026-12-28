@@ -16,30 +16,85 @@ const lockup = (id: string, title: string) => ({
   lockupViewModel: {
     contentId: id,
     contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
-    contentImage: { thumbnailViewModel: { image: { sources: [{ url: 'lk' }] }, overlays: [{ thumbnailBottomOverlayViewModel: { badges: [{ thumbnailBadgeViewModel: { text: '3:21' } }] } }] } },
-    metadata: { lockupMetadataViewModel: {
-      title: { content: title },
-      metadata: { contentMetadataViewModel: { metadataRows: [
-        { metadataParts: [{ text: { content: 'Other channel', commandRuns: [{ onTap: { innertubeCommand: { browseEndpoint: { browseId: 'UCxyz' } } } }] } }] },
-        { metadataParts: [{ text: { content: '5M views' } }] },
-      ] } },
-    } },
+    contentImage: {
+      thumbnailViewModel: {
+        image: { sources: [{ url: 'lk' }] },
+        overlays: [{ thumbnailBottomOverlayViewModel: { badges: [{ thumbnailBadgeViewModel: { text: '3:21' } }] } }],
+      },
+    },
+    metadata: {
+      lockupMetadataViewModel: {
+        title: { content: title },
+        metadata: {
+          contentMetadataViewModel: {
+            metadataRows: [
+              {
+                metadataParts: [
+                  {
+                    text: {
+                      content: 'Other channel',
+                      commandRuns: [{ onTap: { innertubeCommand: { browseEndpoint: { browseId: 'UCxyz' } } } }],
+                    },
+                  },
+                ],
+              },
+              { metadataParts: [{ text: { content: '5M views' } }] },
+            ],
+          },
+        },
+      },
+    },
   },
 });
-const short = (id: string) => ({ shortsLockupViewModel: { onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: id } } }, overlayMetadata: { primaryText: { content: 'A short' } } } });
-const section = (label: string | undefined, ...items: object[]) => ({
-  itemSectionRenderer: { header: label ? { itemSectionHeaderRenderer: { title: { simpleText: label } } } : undefined, contents: items },
+const short = (id: string) => ({
+  shortsLockupViewModel: {
+    onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: id } } },
+    overlayMetadata: { primaryText: { content: 'A short' } },
+  },
 });
-const cont = (token: string) => ({ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token, request: 'CONTINUATION_REQUEST_TYPE_BROWSE' } } } });
+const section = (label: string | undefined, ...items: object[]) => ({
+  itemSectionRenderer: {
+    header: label ? { itemSectionHeaderRenderer: { title: { simpleText: label } } } : undefined,
+    contents: items,
+  },
+});
+const cont = (token: string) => ({
+  continuationItemRenderer: {
+    continuationEndpoint: { continuationCommand: { token, request: 'CONTINUATION_REQUEST_TYPE_BROWSE' } },
+  },
+});
 
 test('parses first page with day headers, shorts, lockups and continuation', () => {
-  const data = { contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { sectionListRenderer: { contents: [
-    section('Today', video('a1', 'First'), { reelShelfRenderer: { items: [short('s1')] } }),
-    section('Yesterday', lockup('b2', 'Second')),
-    cont('TOKEN_'.padEnd(40, 'x')),
-  ] } } } }] } } };
+  const data = {
+    contents: {
+      twoColumnBrowseResultsRenderer: {
+        tabs: [
+          {
+            tabRenderer: {
+              content: {
+                sectionListRenderer: {
+                  contents: [
+                    section('Today', video('a1', 'First'), { reelShelfRenderer: { items: [short('s1')] } }),
+                    section('Yesterday', lockup('b2', 'Second')),
+                    cont('TOKEN_'.padEnd(40, 'x')),
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
   const page = parseHistory(data);
-  assert.deepEqual(page.items.map((i) => [i.videoId, i.dayLabel, i.isShort]), [['a1', 'Today', false], ['s1', 'Today', true], ['b2', 'Yesterday', false]]);
+  assert.deepEqual(
+    page.items.map((i) => [i.videoId, i.dayLabel, i.isShort]),
+    [
+      ['a1', 'Today', false],
+      ['s1', 'Today', true],
+      ['b2', 'Yesterday', false],
+    ],
+  );
   assert.equal(page.items[0].channelId, 'UCabc');
   assert.equal(page.items[0].thumbnail, 'big');
   assert.equal(page.items[2].channelName, 'Other channel');
@@ -51,14 +106,23 @@ test('parses first page with day headers, shorts, lockups and continuation', () 
 });
 
 test('continuation page keeps the day label when a section has no header', () => {
-  const data = { onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: [section(undefined, video('c3', 'Third')), section('Monday', video('d4', 'Fourth'))] } }] };
+  const data = {
+    onResponseReceivedActions: [
+      {
+        appendContinuationItemsAction: {
+          continuationItems: [section(undefined, video('c3', 'Third')), section('Monday', video('d4', 'Fourth'))],
+        },
+      },
+    ],
+  };
   const page = parseHistory(data, 'Yesterday');
   assert.deepEqual(page.items.map((i) => i.dayLabel), ['Yesterday', 'Monday']);
   assert.equal(page.continuation, undefined);
 });
 
 test('extracts ytInitialData and merged ytcfg from HTML', () => {
-  const html = `<script>ytcfg.set({"LOGGED_IN":true,"X":"a});b"});</script><script>ytcfg.set({"INNERTUBE_API_KEY":"k"});</script>
+  const html = `<script>ytcfg.set({"LOGGED_IN":true,"X":"a});b"});</script>
+<script>ytcfg.set({"INNERTUBE_API_KEY":"k"});</script>
 <script>var ytInitialData = {"a":{"b":"}"}};</script>`;
   assert.deepEqual(extractInitialData(html), { a: { b: '}' } });
   assert.deepEqual(extractYtcfg(html), { LOGGED_IN: true, X: 'a});b', INNERTUBE_API_KEY: 'k' });
@@ -72,37 +136,113 @@ test('skips ytcfg.set calls with string arguments and reads string-encoded ytIni
 });
 
 test('parses a channel Videos tab grid', () => {
-  const data = { metadata: { channelMetadataRenderer: { title: 'Chan' } }, contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: [
-    { richItemRenderer: { content: video('v1', 'One') } },
-    { richItemRenderer: { content: lockup('v2', 'Two') } },
-    cont('CHANTOKEN'.padEnd(40, 'y')),
-  ] } } } }] } } };
+  const data = {
+    metadata: { channelMetadataRenderer: { title: 'Chan' } },
+    contents: {
+      twoColumnBrowseResultsRenderer: {
+        tabs: [
+          {
+            tabRenderer: {
+              content: {
+                richGridRenderer: {
+                  contents: [
+                    { richItemRenderer: { content: video('v1', 'One') } },
+                    { richItemRenderer: { content: lockup('v2', 'Two') } },
+                    cont('CHANTOKEN'.padEnd(40, 'y')),
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
   const page = parseHistory(data);
   assert.deepEqual(page.items.map((i) => i.videoId), ['v1', 'v2']);
   assert.ok(page.continuation?.startsWith('CHANTOKEN'));
 });
 
 test('parses the subscriptions channel list', () => {
-  const data = { contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { sectionListRenderer: { contents: [
-    section(undefined,
-      { shelfRenderer: { content: { expandedShelfContentsRenderer: { items: [
-        { channelRenderer: { channelId: 'UCa', title: { simpleText: 'Alpha' }, thumbnail: { thumbnails: [{ url: '//yt3.example/a.jpg' }] }, subscriberCountText: { simpleText: '1.2M subscribers' } } },
-        { channelRenderer: { channelId: 'UCb', title: { simpleText: 'Beta' } } },
-      ] } } } }),
-    cont('SUBTOKEN'.padEnd(40, 'z')),
-  ] } } } }] } } };
+  const data = {
+    contents: {
+      twoColumnBrowseResultsRenderer: {
+        tabs: [
+          {
+            tabRenderer: {
+              content: {
+                sectionListRenderer: {
+                  contents: [
+                    section(undefined, {
+                      shelfRenderer: {
+                        content: {
+                          expandedShelfContentsRenderer: {
+                            items: [
+                              {
+                                channelRenderer: {
+                                  channelId: 'UCa',
+                                  title: { simpleText: 'Alpha' },
+                                  thumbnail: { thumbnails: [{ url: '//yt3.example/a.jpg' }] },
+                                  subscriberCountText: { simpleText: '1.2M subscribers' },
+                                },
+                              },
+                              { channelRenderer: { channelId: 'UCb', title: { simpleText: 'Beta' } } },
+                            ],
+                          },
+                        },
+                      },
+                    }),
+                    cont('SUBTOKEN'.padEnd(40, 'z')),
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
   const { channels, continuation } = parseChannelList(data);
-  assert.deepEqual(channels.map((c) => [c.channelId, c.name, c.thumbnail]), [['UCa', 'Alpha', 'https://yt3.example/a.jpg'], ['UCb', 'Beta', undefined]]);
+  assert.deepEqual(
+    channels.map((c) => [c.channelId, c.name, c.thumbnail]),
+    [
+      ['UCa', 'Alpha', 'https://yt3.example/a.jpg'],
+      ['UCb', 'Beta', undefined],
+    ],
+  );
   assert.ok(continuation?.startsWith('SUBTOKEN'));
 });
 
 test('channel-page lockups: views with a play icon and no channel name', () => {
-  const data = { contents: [{ lockupViewModel: {
-    contentId: 'cv1', contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
-    metadata: { lockupMetadataViewModel: { title: { content: 'T' }, metadata: { contentMetadataViewModel: { metadataRows: [
-      { metadataParts: [{ text: { content: '1.3m' }, leadingIcon: { name: 'PLAY_ARROW_OUTLINED' } }, { text: { content: '2 days ago' } }] },
-    ] } } } },
-  } }, cont('FIRST'.padEnd(30, 'a')), { sidePanel: cont('SECOND'.padEnd(30, 'b')) }] };
+  const data = {
+    contents: [
+      {
+        lockupViewModel: {
+          contentId: 'cv1',
+          contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+          metadata: {
+            lockupMetadataViewModel: {
+              title: { content: 'T' },
+              metadata: {
+                contentMetadataViewModel: {
+                  metadataRows: [
+                    {
+                      metadataParts: [
+                        { text: { content: '1.3m' }, leadingIcon: { name: 'PLAY_ARROW_OUTLINED' } },
+                        { text: { content: '2 days ago' } },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+      cont('FIRST'.padEnd(30, 'a')),
+      { sidePanel: cont('SECOND'.padEnd(30, 'b')) },
+    ],
+  };
   const page = parseHistory(data);
   assert.equal(page.items[0].channelName, undefined);
   assert.equal(page.items[0].viewCountText, '1.3m views');
@@ -111,10 +251,37 @@ test('channel-page lockups: views with a play icon and no channel name', () => {
 });
 
 test('reads how far you watched from the resume bar', () => {
-  const data = { contents: [
-    { videoRenderer: { videoId: 'p1', title: { simpleText: 'A' }, thumbnailOverlays: [{ thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched: 47 } }] } },
-    { lockupViewModel: { contentId: 'p2', contentType: 'LOCKUP_CONTENT_TYPE_VIDEO', contentImage: { thumbnailViewModel: { overlays: [{ thumbnailBottomOverlayViewModel: { progressBar: { thumbnailOverlayProgressBarViewModel: { startPercent: 100 } } } }] } } } },
-    { videoRenderer: { videoId: 'p3', title: { simpleText: 'C' } } },
-  ] };
-  assert.deepEqual(parseHistory(data).items.map((i) => i.progressPercent), [47, 100, undefined]);
+  const data = {
+    contents: [
+      {
+        videoRenderer: {
+          videoId: 'p1',
+          title: { simpleText: 'A' },
+          thumbnailOverlays: [{ thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched: 47 } }],
+        },
+      },
+      {
+        lockupViewModel: {
+          contentId: 'p2',
+          contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+          contentImage: {
+            thumbnailViewModel: {
+              overlays: [
+                {
+                  thumbnailBottomOverlayViewModel: {
+                    progressBar: { thumbnailOverlayProgressBarViewModel: { startPercent: 100 } },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+      { videoRenderer: { videoId: 'p3', title: { simpleText: 'C' } } },
+    ],
+  };
+  assert.deepEqual(
+    parseHistory(data).items.map((i) => i.progressPercent),
+    [47, 100, undefined],
+  );
 });

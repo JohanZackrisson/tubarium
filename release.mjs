@@ -58,7 +58,10 @@ function release() {
   const files = run('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root)
     .split('\0').filter((f) => f && existsSync(join(root, f)));
   if (files.includes('.secret')) {
-    throw new Error("Git doesn't ignore .secret, so your API keys would end up in the source zip. Add it to .gitignore, and run git rm --cached .secret if git already tracks it.");
+    throw new Error(
+      "Git doesn't ignore .secret, so your API keys would end up in the source zip. " +
+      "Add it to .gitignore, and run git rm --cached .secret if git already tracks it.",
+    );
   }
   const extra = run('git', ['ls-files', '--others', '--exclude-standard'], root).trim();
   if (extra) {
@@ -83,8 +86,21 @@ function release() {
   step('Running the tests', () => run('npm', ['test']));
   step('Building', () => run('npm', ['run', 'build']));
   step("Running Mozilla's checker", () => run('npm', ['run', 'lint', '--', '--warnings-as-errors']));
-  step('Zipping the add-on', () => run('npx', ['web-ext', 'build', '--source-dir', 'dist', '--artifacts-dir', 'out', '--filename', `${name}-upload.zip`]));
-  step('Drawing the icons', () => run(process.execPath, ['icons.mjs', 'static/icons/origami.svg', 'out', ...ICON_SIZES.map(String)]));
+  step('Zipping the add-on', () =>
+    run('npx', [
+      'web-ext',
+      'build',
+      '--source-dir',
+      'dist',
+      '--artifacts-dir',
+      'out',
+      '--filename',
+      `${name}-upload.zip`,
+    ]),
+  );
+  step('Drawing the icons', () =>
+    run(process.execPath, ['icons.mjs', 'static/icons/origami.svg', 'out', ...ICON_SIZES.map(String)]),
+  );
 
   // All good: only now change anything in your folder.
   const target = join(root, 'release', version);

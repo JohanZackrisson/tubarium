@@ -123,10 +123,21 @@ function roughness(text: string | undefined): number {
   return DAY;
 }
 
-const STOP = new Set('the and for are was were why how what this that with from your you its has have had just not but can does did is it in of to on at an a s t'.split(' '));
+const STOP = new Set(
+  (
+    'the and for are was were why how what this that with from your you its has have had just not but can ' +
+    'does did is it in of to on at an a s t'
+  ).split(' '),
+);
 
 function words(title: string): Set<string> {
-  const all = title.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/['’]/g, '').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const all =
+    title
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/\p{M}/gu, '')
+      .replace(/['’]/g, '')
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
   return new Set(all.filter((w) => !STOP.has(w)).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w)));
 }
 
@@ -135,7 +146,14 @@ function words(title: string): Set<string> {
  * video, or 0. The Nebula cut usually lacks the sponsor segment, so it's often a
  * minute or two shorter, and titles are often reworded.
  */
-function score(v: Clip, vWords: Set<string>, vSecs: number | undefined, e: NebulaEpisode, eWords: Set<string>, weight: (w: string) => number): number {
+function score(
+  v: Clip,
+  vWords: Set<string>,
+  vSecs: number | undefined,
+  e: NebulaEpisode,
+  eWords: Set<string>,
+  weight: (w: string) => number,
+): number {
   const sameTitle = squash(v.title) === squash(e.title) && squash(v.title).length > 0;
   const longer = vSecs !== undefined && e.duration ? vSecs - e.duration : undefined;
   const lengthFits = longer === undefined ? undefined : longer >= -60 && longer <= Math.max(150, vSecs! * 0.15);
@@ -149,7 +167,12 @@ function score(v: Clip, vWords: Set<string>, vSecs: number | undefined, e: Nebul
   let days: number | undefined;
   if (v.publishedAt && e.publishedAt) {
     const earliest = v.publishedAt - roughness(v.publishedText);
-    days = e.publishedAt > v.publishedAt ? (e.publishedAt - v.publishedAt) / DAY : e.publishedAt < earliest ? (earliest - e.publishedAt) / DAY : 0;
+    days =
+      e.publishedAt > v.publishedAt
+        ? (e.publishedAt - v.publishedAt) / DAY
+        : e.publishedAt < earliest
+          ? (earliest - e.publishedAt) / DAY
+          : 0;
     if (days > 10) {
       return 0;
     }

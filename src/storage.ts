@@ -17,7 +17,10 @@ export async function loadAll(): Promise<{ videos: Record<string, StoredVideo>; 
  * top in page order; everything else keeps its old relative position.
  * Returns how many videos were new.
  */
-export async function mergeBatch(items: (HistoryItem & { watchedDate?: string })[], syncOrder: string[]): Promise<number> {
+export async function mergeBatch(
+  items: (HistoryItem & { watchedDate?: string })[],
+  syncOrder: string[],
+): Promise<number> {
   const { videos, order } = await loadAll();
   const now = Date.now();
   let added = 0;
@@ -29,7 +32,8 @@ export async function mergeBatch(items: (HistoryItem & { watchedDate?: string })
     // A play we recorded ourselves is more precise than the history page's day,
     // unless the history page shows a later day (a rewatch somewhere else).
     const recordedDay = prev?.watchedAt ? isoDate(new Date(prev.watchedAt)) : undefined;
-    const watchedDate = recordedDay && (!item.watchedDate || recordedDay >= item.watchedDate) ? recordedDay : item.watchedDate;
+    const watchedDate =
+      recordedDay && (!item.watchedDate || recordedDay >= item.watchedDate) ? recordedDay : item.watchedDate;
     // Keep progress we measured ourselves since the last sync; otherwise YouTube's figure wins.
     // YouTube doesn't know how far you got on Nebula, so its lower figure doesn't count then.
     const localNewer = prev?.progressAt && (prev.progressAt > (prev.lastSeenAt ?? 0)
@@ -68,7 +72,9 @@ export function placeNebulaPlays(order: string[], videos: Record<string, StoredV
       if (!v?.watchedDate) {
         return false;
       }
-      return v.watchedDate < watchedDate! || (v.watchedDate === watchedDate && !!v.watchedAt && v.watchedAt < watchedAt!);
+      return (
+        v.watchedDate < watchedDate! || (v.watchedDate === watchedDate && !!v.watchedAt && v.watchedAt < watchedAt!)
+      );
     });
     out.splice(i < 0 ? out.length : i, 0, id);
   }
@@ -82,10 +88,18 @@ export async function recordWatch(e: WatchEvent): Promise<void> {
   const { videos, order } = await loadAll();
   const prev = videos[e.videoId];
   const now = Date.now();
-  const base: StoredVideo = prev ?? { videoId: e.videoId, title: '', isShort: e.isShort, firstSyncedAt: now, lastSeenAt: now };
+  const base: StoredVideo = prev ?? {
+    videoId: e.videoId,
+    title: '',
+    isShort: e.isShort,
+    firstSyncedAt: now,
+    lastSeenAt: now,
+  };
   videos[e.videoId] = {
     ...base,
-    ...(prev?.title ? {} : stripUndefined({ title: e.title, channelName: e.channelName, channelId: e.channelId, duration: e.duration })),
+    ...(prev?.title
+      ? {}
+      : stripUndefined({ title: e.title, channelName: e.channelName, channelId: e.channelId, duration: e.duration })),
     videoId: e.videoId,
     isShort: prev?.isShort ?? e.isShort,
     watchedOn: e.via,

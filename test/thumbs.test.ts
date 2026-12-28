@@ -10,9 +10,17 @@ class FakeImg extends EventTarget {
   src = '';
   naturalWidth = 0;
   naturalHeight = 0;
-  removeAttribute(): void { this.src = ''; }
-  loads(w: number, h: number): void { this.naturalWidth = w; this.naturalHeight = h; this.dispatchEvent(new Event('load')); }
-  fails(): void { this.dispatchEvent(new Event('error')); }
+  removeAttribute(): void {
+    this.src = '';
+  }
+  loads(w: number, h: number): void {
+    this.naturalWidth = w;
+    this.naturalHeight = h;
+    this.dispatchEvent(new Event('load'));
+  }
+  fails(): void {
+    this.dispatchEvent(new Event('error'));
+  }
 }
 const start = (sources: string[]) => {
   const img = new FakeImg();

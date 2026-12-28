@@ -25,7 +25,8 @@ const PREFIX = 'nebula:';
 /** Clips with no known YouTube version have this instead of a YouTube video id. */
 export const nebulaOnlyId = (slug: string): string => PREFIX + slug;
 /** The Nebula address of a clip that's only known on Nebula. */
-export const nebulaOnlySlug = (videoId: string): string | undefined => (videoId.startsWith(PREFIX) ? videoId.slice(PREFIX.length) : undefined);
+export const nebulaOnlySlug = (videoId: string): string | undefined =>
+  videoId.startsWith(PREFIX) ? videoId.slice(PREFIX.length) : undefined;
 
 function clock(seconds: number): string {
   const s = Math.round(seconds);
@@ -65,7 +66,11 @@ export function toPlay(e: NebulaHistoryItem | undefined, progress: NebulaProgres
   if (!progress.completed && value <= 0) {
     return undefined;
   }
-  const percent = progress.completed ? 100 : e.duration ? Math.max(1, Math.min(100, Math.round((value / e.duration) * 100))) : 1;
+  const percent = progress.completed
+    ? 100
+    : e.duration
+      ? Math.max(1, Math.min(100, Math.round((value / e.duration) * 100)))
+      : 1;
   const src = e.images?.thumbnail?.src;
   return {
     slug: e.slug,
@@ -75,7 +80,8 @@ export function toPlay(e: NebulaHistoryItem | undefined, progress: NebulaProgres
     duration: e.duration || undefined,
     channelSlug: e.channel_slug || undefined,
     channelName: e.channel_title || undefined,
-    thumbnail: typeof src === 'string' && src.startsWith('https://') ? `${src.split('?')[0]}?format=jpeg&width=400` : undefined,
+    thumbnail:
+      typeof src === 'string' && src.startsWith('https://') ? `${src.split('?')[0]}?format=jpeg&width=400` : undefined,
   };
 }
 

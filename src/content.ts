@@ -1,11 +1,20 @@
 // Runs on youtube.com. Reads the signed-in user's watch history the same way
 // the history page does: the first page from the page's own data, later pages
 // from YouTube's internal "browse" endpoint with the continuation token.
-import { extractInitialData, extractYtcfg, parseChannelList, parseHistory, type ChannelItem, type HistoryItem, type Ytcfg } from './parse.ts';
+import {
+  extractInitialData,
+  extractYtcfg,
+  parseChannelList,
+  parseHistory,
+  type ChannelItem,
+  type HistoryItem,
+  type Ytcfg,
+} from './parse.ts';
 import type { ChannelPage, Message, SyncProgress } from './messages.ts';
 import { setupCleanMode } from './clean.ts';
 import { setupWatchTracking } from './track.ts';
 import { labelToDate } from './dates.ts';
+import { tell } from './tell.ts';
 
 setupCleanMode();
 setupWatchTracking();
@@ -40,7 +49,8 @@ browser.runtime.onMessage.addListener((raw: unknown) => {
  */
 async function relatedVideos(videoId: string): Promise<HistoryItem[]> {
   const { cfg } = await loadFirstPage(location.pathname);
-  const data = (await innertube(cfg, 'next', { videoId })) as { contents?: { twoColumnWatchNextResults?: { secondaryResults?: unknown } } } | undefined;
+  const data = (await innertube(cfg, 'next', { videoId })) as
+    { contents?: { twoColumnWatchNextResults?: { secondaryResults?: unknown } } } | undefined;
   const side = data?.contents?.twoColumnWatchNextResults?.secondaryResults ?? data;
   const items = parseHistory(side).items.filter((i) => i.videoId !== videoId);
   log('related to', videoId, items.length);
@@ -48,13 +58,15 @@ async function relatedVideos(videoId: string): Promise<HistoryItem[]> {
 }
 
 function report(progress: SyncProgress): void {
-  void browser.runtime.sendMessage({ type: 'progress', progress } satisfies Message).catch(() => {});
+  void tell({ type: 'progress', progress });
 }
 
 async function save(items: HistoryItem[], first: boolean): Promise<number> {
   const now = new Date();
   const dated = items.map((it) => ({ ...it, watchedDate: labelToDate(it.dayLabel, now) }));
-  return ((await browser.runtime.sendMessage({ type: 'saveBatch', items: dated, first } satisfies Message)) as number) ?? 0;
+  return (
+    ((await browser.runtime.sendMessage({ type: 'saveBatch', items: dated, first } satisfies Message)) as number) ?? 0
+  );
 }
 
 async function runSync(full: boolean, known: Set<string>, knownLikes: Set<string>): Promise<void> {
@@ -114,7 +126,8 @@ async function channelPages(channelId: string, continuation: string | undefined,
     if (!data) {
       throw new Error('Could not read the channel page.');
     }
-    result.channelName = (data as { metadata?: { channelMetadataRenderer?: { title?: string } } }).metadata?.channelMetadataRenderer?.title;
+    result.channelName = (data as { metadata?: { channelMetadataRenderer?: { title?: string } } }).metadata
+      ?.channelMetadataRenderer?.title;
     page = parseHistory(data);
   }
   for (let n = 1; ; n++) {
@@ -169,7 +182,8 @@ async function syncSubscriptions(cfg: Ytcfg, progress: SyncProgress): Promise<vo
     await browser.runtime.sendMessage({ type: 'saveFeed', items } satisfies Message);
   } catch (e) {
     log('subscriptions failed', e);
-    progress.message = `History synced, but reading subscriptions failed: ${e instanceof Error ? e.message : String(e)}`;
+    progress.message = `History synced, but reading subscriptions failed: ` +
+      `${e instanceof Error ? e.message : String(e)}`;
   }
 }
 
@@ -208,7 +222,8 @@ async function syncLikes(cfg: Ytcfg, progress: SyncProgress, full: boolean, know
     }
   } catch (e) {
     log('likes failed', e);
-    progress.message = `${progress.message ? `${progress.message} ` : ''}Reading your liked videos failed: ${e instanceof Error ? e.message : String(e)}`;
+    progress.message = `${progress.message ? `${progress.message} ` : ''}Reading your liked videos failed: ` +
+      `${e instanceof Error ? e.message : String(e)}`;
   }
 }
 
@@ -262,7 +277,9 @@ async function innertube(cfg: Ytcfg, endpoint: string, body: Record<string, unkn
     'X-Origin': location.origin,
     'X-Goog-AuthUser': String(cfg.SESSION_INDEX ?? 0),
     'X-Youtube-Client-Name': String(cfg.INNERTUBE_CONTEXT_CLIENT_NAME ?? 1),
-    'X-Youtube-Client-Version': String(cfg.INNERTUBE_CLIENT_VERSION ?? cfg.INNERTUBE_CONTEXT?.client?.clientVersion ?? ''),
+    'X-Youtube-Client-Version': String(
+      cfg.INNERTUBE_CLIENT_VERSION ?? cfg.INNERTUBE_CONTEXT?.client?.clientVersion ?? '',
+    ),
   };
   const auth = await authHeader();
   if (auth) {
