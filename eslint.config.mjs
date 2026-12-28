@@ -6,7 +6,8 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['dist/', 'dist.new/', 'release/', 'signing/', 'artifacts/']),
+  // Built files, and .github/modernize/, which another tool makes.
+  globalIgnores(['dist/', 'dist.new/', 'release/', 'signing/', 'artifacts/', '.github/modernize/']),
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
   js.configs.recommended,
   {
