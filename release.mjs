@@ -1,20 +1,19 @@
-// npm run release: makes everything Mozilla asks for when you publish a new version, in release/<version>/.
+// npm run release: starts a new version, and makes its files in release/<version>/.
 //
 //   npm run release            next small version (0.15.2 -> 0.15.3)
 //   npm run release minor      next feature version (0.15.2 -> 0.16.0); major works too
 //   npm run release 0.15.2     exactly this version, e.g. to make the files again
-//   add -- --no-open to not open the folder and Mozilla's site at the end
+//   add -- --no-open to not open the folder at the end
 //
 // It works in a temporary copy, built from the same files as the source zip with the exact tools in
 // package-lock.json. If anything fails, your folder is left as it was. It doesn't commit, push or upload:
-// npm run publish (publish.mjs) runs this and then uploads the result.
+// npm run github (github.mjs) and then npm run publish (publish.mjs) do that, and use this to build.
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { currentVersion, nextVersion } from './version.mjs';
 
-const HUB = 'https://addons.mozilla.org/developers/addons';
 const ICON_SIZES = [32, 64, 128];
 const VERSION_FILES = ['package.json', 'package-lock.json', 'static/manifest.json'];
 
@@ -122,11 +121,12 @@ Done. The files are in release/${version}/:
   tubarium-icon-*.png          the icon, if the form asks for one
 
 Next:
-  1. Open Tubarium at ${HUB} and upload a new version.
-  2. Save it on GitHub: git commit -am "Tubarium v${version}" && git push
-     (git add any new files first; -a only takes files git already knows.)`);
+  1. Save it on GitHub: git commit -am "Tubarium v${version}" && git push
+     (git add any new files first; -a only takes files git already knows.)
+  2. Release it on GitHub: npm run github
+  3. Upload it to Mozilla: npm run publish`);
   if (process.platform === 'darwin' && !args.includes('--no-open')) {
-    run('open', [target, HUB], root);
+    run('open', [target], root);
   }
 }
 

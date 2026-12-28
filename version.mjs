@@ -1,4 +1,4 @@
-// The version rules that release.mjs and publish.mjs share.
+// The current version, and the rules for the next one.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 

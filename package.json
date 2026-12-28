@@ -12,6 +12,7 @@
     "eslint": "eslint .",
     "lint": "web-ext lint --source-dir dist",
     "release": "node release.mjs",
+    "github": "node github.mjs",
     "publish": "node publish.mjs"
   },
   "devDependencies": {
