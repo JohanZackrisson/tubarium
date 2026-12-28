@@ -1,17 +1,19 @@
-// npm run publish: builds a new version and uploads it to Mozilla's public add-on site.
+// npm run publish: uploads the current version to Mozilla's public add-on site.
 //
-//   npm run publish            the current version if Mozilla doesn't have it yet, else the next small one
-//   npm run publish minor      next feature version; major, or a number like 0.17.0, works too
+// It comes last: npm run release makes the version, and npm run github releases it on GitHub. This stops if GitHub
+// doesn't have the version yet, or if what it builds here isn't the same add-on as the one on GitHub.
 //
 // The API keys come from the Mac's Keychain. The first time, it asks for them and saves them there. If WEB_EXT_API_KEY
 // and WEB_EXT_API_SECRET are set, it uses those instead. The keys are never in a file or on a command line.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
-import { currentVersion, nextVersion } from './version.mjs';
+import { assetOf, findRelease, REPO, run, tagOf } from './gh.mjs';
+import { currentVersion } from './version.mjs';
 
 const root = import.meta.dirname;
 // AMO_BASE_URL is for testing against a stand-in, which gets a Keychain entry of its own.
@@ -163,26 +165,56 @@ async function mozillaVersions(keys) {
   return found;
 }
 
+// ---------- GitHub ----------
+
+/** Stops unless this version is released on GitHub, with the add-on's file. */
+function requireRelease(version) {
+  const release = findRelease(version);
+  if (!release) {
+    throw new Error(
+      `${version} isn't released on GitHub yet, and that comes first. Run npm run github, then this again.`,
+    );
+  }
+  if (!release.files.includes(assetOf(version))) {
+    throw new Error(`The GitHub release has no ${assetOf(version)} to compare with: ${release.url}`);
+  }
+}
+
+/** Stops unless the add-on in dist/ is the same as the one on GitHub. */
+function requireSameAddon(version) {
+  const work = mkdtempSync(join(tmpdir(), 'tubarium-publish-'));
+  try {
+    run('gh', ['release', 'download', tagOf(version), '--repo', REPO, '--pattern', assetOf(version), '--dir', work]);
+    run('unzip', ['-q', join(work, assetOf(version)), '-d', join(work, 'addon')]);
+    const folders = [join(work, 'addon'), join(root, 'dist')];
+    const { status, stdout } = spawnSync('diff', ['-rq', ...folders], { encoding: 'utf8' });
+    if (status !== 0) {
+      throw new Error(
+        `The add-on built here isn't the same as ${version} on GitHub:\n${stdout}\n` +
+        'Start a new version with npm run release, and release that on GitHub first.',
+      );
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 // ---------- Publish ----------
 
 async function publish() {
-  const wants = process.argv.slice(2);
-  if (wants.length > 1) {
-    throw new Error(`Expected one version, got: ${wants.join(' ')}`);
+  if (process.argv.length > 2) {
+    throw new Error('This uploads the current version. To start a new one, use npm run release.');
   }
   const webExt = join(root, 'node_modules/web-ext/bin/web-ext.js');
   if (!existsSync(webExt)) {
     throw new Error('The build tools are missing. Run npm ci first.');
   }
 
-  const current = currentVersion();
-  if (wants[0]) {
-    nextVersion(current, wants[0]); // Complain about a typo before anything else.
-  }
+  const version = currentVersion();
+  requireRelease(version);
   const { keys, versions } = await signIn();
-  const version = nextVersion(current, wants[0] ?? (versions.includes(current) ? 'patch' : current));
   if (versions.includes(version)) {
-    throw new Error(`Mozilla already has ${version}, and takes each version only once.`);
+    throw new Error(`Mozilla already has ${version}. To start a new version, use npm run release.`);
   }
 
   const built = spawnSync(process.execPath, ['release.mjs', version, '--for-publish'], {
@@ -190,8 +222,9 @@ async function publish() {
     stdio: ['ignore', 'inherit', 'inherit'],
   });
   if (built.status !== 0) {
-    throw new Error('The new version could not be built; see above.');
+    throw new Error('The version could not be built; see above.');
   }
+  requireSameAddon(version);
 
   const answer = await ask(`\nUpload Tubarium ${version} to Mozilla, for everyone to install? [y/N] `);
   if (!/^y(es)?$/i.test(answer)) {
@@ -249,12 +282,7 @@ async function publish() {
     );
   }
 
-  console.log(`
-Done. Mozilla has Tubarium ${version} and will email you about the review.
-
-Save the new version on GitHub:
-  git commit -am "Tubarium v${version}" && git push
-  (git add any new files first; -a only takes files git already knows.)`);
+  console.log(`\nDone. Mozilla has Tubarium ${version} and will email you about the review.`);
 }
 
 try {
