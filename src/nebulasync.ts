@@ -15,6 +15,7 @@ import { applyPlays, nebulaChannelSlug, nebulaOnlySlug, type NebulaPlay } from '
 import type { NebulaHistoryRead } from './nebularead.ts';
 import { clearBusy, setBusy } from './busy.ts';
 import { makeQueue, type InTurn } from './queue.ts';
+import { loadSettings } from './settings.ts';
 import { loadAll } from './storage.ts';
 import { agoToTime } from './dates.ts';
 import {
@@ -44,9 +45,14 @@ import {
   type Span,
 } from './nebula.ts';
 
-export const NEBULA_ORIGINS = { origins: ['https://nebula.tv/*', `${API}/*`] };
+const NEBULA_ORIGINS = { origins: ['https://nebula.tv/*', `${API}/*`] };
 const DIRECTORY_MS = 24 * 60 * 60 * 1000;
 const EPISODES_MS = 60 * 60 * 1000;
+
+/** Whether Nebula is turned on in Settings, and Firefox lets us read it. */
+export async function mayUseNebula(): Promise<boolean> {
+  return (await loadSettings()).useNebula && (await browser.permissions.contains(NEBULA_ORIGINS));
+}
 
 const log = (...args: unknown[]) => console.log('[Tubarium] Nebula:', ...args);
 const get = nebulaReader((ms) =>
@@ -246,6 +252,9 @@ export function rematchSoon(): void {
 
 async function rematchNow(): Promise<void> {
   try {
+    if (!(await mayUseNebula())) {
+      return;
+    }
     // What's stored may be enough, and reading Nebula's lists can take a while.
     await rematch();
     await syncNebula(false);
@@ -265,7 +274,7 @@ export function syncNebula(full: boolean, opened?: string): Promise<number> {
 }
 
 async function doSync(full: boolean, opened: string | undefined): Promise<number> {
-  if (!(await browser.permissions.contains(NEBULA_ORIGINS))) {
+  if (!(await mayUseNebula())) {
     return 0;
   }
   const got = await browser.storage.local.get(null);
@@ -325,6 +334,10 @@ async function refreshClips(
     }
   }
   for (const slug of [...alone, ...whole]) {
+    if (!(await mayUseNebula())) {
+      // You turned it off meanwhile.
+      break;
+    }
     const channel = channels.get(slug)!;
     setBusy('nebula', `Reading ${channel.title}’s clips on Nebula…`);
     try {

@@ -4,11 +4,12 @@ import type { HistoryItem } from './parse.ts';
 import { busyTasks, clearBusy, setBusy } from './busy.ts';
 import { setupDevReload } from './devreload.ts';
 import { makeQueue } from './queue.ts';
+import { loadSettings, setUpNewInstall } from './settings.ts';
 import { tell } from './tell.ts';
 import {
   applyNebulaHistory,
   fetchNebulaHistory,
-  NEBULA_ORIGINS,
+  mayUseNebula,
   nebulaPlay,
   nebulaProgressVideo,
   rematchSoon,
@@ -28,6 +29,11 @@ import {
 
 const APP_URL = browser.runtime.getURL('app.html');
 void setupDevReload();
+browser.runtime.onInstalled.addListener((details) => {
+  if (details.reason === 'install') {
+    void writeInTurn(setUpNewInstall);
+  }
+});
 
 async function openApp(): Promise<void> {
   const [existing] = await browser.tabs.query({ url: APP_URL });
@@ -135,6 +141,9 @@ browser.runtime.onMessage.addListener((raw: unknown, sender) => {
   }
   if (msg.type === 'nebulaWatched') {
     void writeInTurn(async () => {
+      if (!(await loadSettings()).useNebula) {
+        return;
+      }
       const event = await nebulaPlay(msg.slug, msg.at, msg.duration);
       if (event) {
         await recordWatch(event);
@@ -144,6 +153,9 @@ browser.runtime.onMessage.addListener((raw: unknown, sender) => {
   }
   if (msg.type === 'nebulaProgress') {
     void writeInTurn(async () => {
+      if (!(await loadSettings()).useNebula) {
+        return;
+      }
       const videoId = await nebulaProgressVideo(msg.slug, msg.duration);
       if (videoId) {
         await recordProgress(videoId, msg.percent);
@@ -193,7 +205,7 @@ function nebulaStatus(text: string): void {
 
 /** After a YouTube sync: reads your Nebula history in a background tab, refreshes the matches, and merges the two. */
 async function importNebula(full: boolean): Promise<void> {
-  if (importing || !(await browser.permissions.contains(NEBULA_ORIGINS))) {
+  if (importing || !(await mayUseNebula())) {
     return;
   }
   importing = true;

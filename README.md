@@ -39,7 +39,9 @@ A clean, personal view of your YouTube watch history.
     then recent ones and channels you rated highly; at most two per channel, none from channels rated 1–2). Liked videos also
     count extra, and a channel whose videos you like ranks higher in both tabs. It reads what YouTube suggests next to each, and
     ranks what comes up next to several of them. **Only channels new to you** hides channels you follow or have watched.
-- **Nebula**: channels and clips that are also on Nebula get a **Nebula** badge. With **Prefer Nebula** ticked in **Settings** (the default),
+- **Nebula** is optional: **Use Nebula** in **Settings** turns it on or off. It's off when you first install Tubarium. When it's off,
+  Tubarium asks Nebula nothing, doesn't record what you watch there, and shows nothing from it except clips that are already in
+  your history. Turning it on again brings the rest back. When it's on, channels and clips that are also on Nebula get a **Nebula** badge. With **Prefer Nebula** ticked in **Settings** (the default),
   clicking such a clip opens it on Nebula, and **Watch on YouTube** next to it opens the YouTube version. Everything else opens on YouTube.
   - Nebula doesn't say which YouTube video a clip corresponds to. Channels are matched by name, and clips by title, length and date,
     so a few clips with a completely different title are missed and open on YouTube. Point at the badge to see the clip's title on Nebula.
@@ -64,7 +66,7 @@ A clean, personal view of your YouTube watch history.
     open its page; until then its clips open on YouTube, and one you've watched on both sites can be in **History** twice.
     New clips of all these channels come as one list, and a channel's full list is read only the first time. **Full sync** reads each
     channel's list again, which also picks up renamed clips; it goes slowly, because Nebula refuses more than about 30 requests a minute.
-- **Settings**: **Prefer Nebula**, and backups.
+- **Settings**: **Use Nebula**, **Prefer Nebula** under it, and backups.
   - **Save backup to file** writes everything the extension has stored (history, ratings, tags, marked clips, settings and the
     lists it has read) to `tubarium-backup-<date>.json` in your downloads. The file lists what you've watched, so keep it private.
   - **Restore from file…** checks the file, shows what's in it next to what you have now, and replaces your data once you confirm.

@@ -34,6 +34,7 @@ import {
 } from './nebula.ts';
 import { clock, nebulaChannelKey, nebulaChannelSlug, nebulaOnlyId, nebulaOnlySlug } from './nebulahistory.ts';
 import { loadThumb, thumbSources } from './thumbs.ts';
+import { loadSettings, type Settings } from './settings.ts';
 import { tell } from './tell.ts';
 import {
   groupTags,
@@ -58,7 +59,8 @@ const fullBtn = $<HTMLButtonElement>('full');
 const grantBtn = $<HTMLButtonElement>('grant');
 const search = $<HTMLInputElement>('search');
 const hideShorts = $<HTMLInputElement>('hideShorts');
-/** Shown on the Settings page, and kept here because every page needs to know if it's ticked. */
+/** Both are shown on the Settings page, and kept here because every page needs to know if they're ticked. */
+const useNebula = el('input', { type: 'checkbox', id: 'useNebula' });
 const preferNebula = el('input', { type: 'checkbox', id: 'preferNebula' });
 const grantNebulaBtn = $<HTMLButtonElement>('grantNebula');
 const status = $('status');
@@ -628,10 +630,12 @@ async function render(): Promise<void> {
   marked = (extra.markedWatched as Record<string, number> | undefined) ?? {};
   notInterested = (extra.notInterested as Record<string, number> | undefined) ?? {};
   likes = extra.likes as Likes | undefined;
-  nebula = (extra.nebulaMatches as NebulaMatches | undefined) ?? { channels: {}, clips: {} };
+  // Turned off, what's stored from Nebula stays for when you turn it on again, but none of it shows.
+  const fromNebula = useNebula.checked ? extra : {};
+  nebula = (fromNebula.nebulaMatches as NebulaMatches | undefined) ?? { channels: {}, clips: {} };
   youtubeIds = new Map(Object.entries(nebula.clips).map(([id, c]) => [c.slug, id]));
-  follows = (extra.nebulaFollows as NebulaFollows | undefined)?.channels ?? [];
-  nebulaOnly = (extra.nebulaOnly as NebulaOnly | undefined) ?? {};
+  follows = (fromNebula.nebulaFollows as NebulaFollows | undefined)?.channels ?? [];
+  nebulaOnly = (fromNebula.nebulaOnly as NebulaOnly | undefined) ?? {};
   ratings = (extra.channelRatings as Record<string, number> | undefined) ?? {};
   channelSort = (extra.channelSort as ChannelSort | undefined) ?? 'new';
   onlyNew = !!extra.channelOnlyNew;
@@ -1471,6 +1475,11 @@ async function renderChannel(
   order: string[],
   mayDraw: MayDraw,
 ): Promise<void> {
+  if (nebulaChannelSlug(key) && !useNebula.checked) {
+    const off = 'This channel is on Nebula, which is turned off in Settings.';
+    main.replaceChildren(el('p', { className: 'empty', textContent: off }));
+    return;
+  }
   const followed = followedChannel(key, videos);
   if (followed) {
     return renderNebulaChannel(followed, videos, order, mayDraw);
@@ -1604,6 +1613,9 @@ async function renderChannel(
 
 /** On a channel page: its Nebula channel, with ways to correct a wrong or missing match. */
 async function nebulaLine(key: string, uploaded: Video[], only: number): Promise<HTMLElement | undefined> {
+  if (!useNebula.checked) {
+    return undefined;
+  }
   const got = await browser.storage.local.get(['nebula', 'nebulaOverrides']);
   const all = (got.nebula as NebulaDirectory | undefined)?.channels;
   if (!all?.length) {
@@ -2032,7 +2044,7 @@ async function restore(data: Stored, done: string, undoable: boolean): Promise<v
     await render();
     return;
   }
-  await loadSettings();
+  await showSettings();
   await render();
   void checkNebula();
   if (!undoable) {
@@ -2108,9 +2120,21 @@ async function renderSettings(mayDraw: MayDraw): Promise<void> {
   }
   main.replaceChildren(
     el('section', { className: 'setting' },
-      el('h2', { textContent: 'Watching' }),
-      el('label', {}, preferNebula, ' Prefer Nebula'),
-      el('p', { className: 'hint', textContent: 'Open clips on Nebula when they’re there, otherwise on YouTube.' })),
+      el('h2', { textContent: 'Nebula' }),
+      el('label', {}, useNebula, ' Use Nebula'),
+      el('p', {
+        className: 'hint',
+        textContent: 'Show which clips are on Nebula, the ones that are only there, the channels you follow there, ' +
+          'and what you’ve watched there. When this is off, Tubarium asks Nebula nothing.',
+      }),
+      ...(useNebula.checked
+        ? [el('div', { className: 'sub-setting' },
+          el('label', {}, preferNebula, ' Prefer Nebula'),
+          el('p', {
+            className: 'hint',
+            textContent: 'Open clips on Nebula when they’re there, otherwise on YouTube.',
+          }))]
+        : [])),
     el('section', { className: 'setting' }, el('h2', { textContent: 'Backup' }), ...backup));
 }
 
@@ -2208,11 +2232,11 @@ async function checkPermission(): Promise<boolean> {
   return ok;
 }
 
-/** Nebula is optional: without access, everything simply opens on YouTube. */
+/** Nebula is optional: turned off or without access, everything simply opens on YouTube. */
 async function checkNebula(): Promise<void> {
   const ok = await browser.permissions.contains(NEBULA);
-  grantNebulaBtn.hidden = ok || !preferNebula.checked;
-  if (ok) {
+  grantNebulaBtn.hidden = ok || !useNebula.checked;
+  if (ok && useNebula.checked) {
     void tell({ type: 'syncNebula' });
   }
 }
@@ -2308,22 +2332,34 @@ search.addEventListener('input', () => {
   }, 150);
 });
 hideShorts.addEventListener('change', () => {
-  saveSettings();
+  void saveSettings();
   void render();
 });
 preferNebula.addEventListener('change', () => {
-  saveSettings();
-  void checkNebula();
+  void saveSettings();
   void render();
 });
-function saveSettings(): void {
-  void browser.storage.local.set({ settings: { hideShorts: hideShorts.checked, preferNebula: preferNebula.checked } });
+async function switchNebula(): Promise<void> {
+  // Saved first: the background script looks at the setting before it asks Nebula anything.
+  await saveSettings();
+  await render();
+  await checkNebula();
 }
-async function loadSettings(): Promise<void> {
-  const settings = (await browser.storage.local.get('settings')).settings as
-    { hideShorts?: boolean; preferNebula?: boolean } | undefined;
-  hideShorts.checked = !!settings?.hideShorts;
-  preferNebula.checked = settings?.preferNebula ?? true;
+useNebula.addEventListener('change', () => void switchNebula());
+
+function saveSettings(): Promise<void> {
+  const settings: Settings = {
+    hideShorts: hideShorts.checked,
+    useNebula: useNebula.checked,
+    preferNebula: preferNebula.checked,
+  };
+  return browser.storage.local.set({ settings });
+}
+async function showSettings(): Promise<void> {
+  const settings = await loadSettings();
+  hideShorts.checked = settings.hideShorts;
+  useNebula.checked = settings.useNebula;
+  preferNebula.checked = settings.preferNebula;
 }
 // Each page (History, Channels, one channel) remembers its search, tag filter, tab,
 // how far you scrolled and how many rows were shown, so Back returns you to where you were.
@@ -2391,7 +2427,7 @@ async function readBusy(): Promise<void> {
 
 async function init(): Promise<void> {
   $('version').textContent = `v${browser.runtime.getManifest().version}`;
-  await loadSettings();
+  await showSettings();
   const { lastSyncAt } = await browser.storage.local.get('lastSyncAt');
   void readBusy();
   const y = restoreViewState(currentHash);

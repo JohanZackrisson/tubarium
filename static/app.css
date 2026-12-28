@@ -475,5 +475,6 @@ body.on-settings #search, body.on-settings header .toggle { visibility: hidden; 
 .setting { max-width: 640px; margin-top: 12px; }
 .setting .hint { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
 .setting .row { display: flex; gap: 8px; }
+.sub-setting { margin-left: 24px; }
 .confirm { padding: 12px 16px; border: 1px solid var(--accent); border-radius: 10px; background: var(--card); }
 .confirm p { margin: 0 0 8px; }
