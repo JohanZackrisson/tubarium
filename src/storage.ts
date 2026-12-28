@@ -17,17 +17,23 @@ export async function loadAll(): Promise<{ videos: Record<string, StoredVideo>; 
  * top in page order; everything else keeps its old relative position.
  * Returns how many videos were new.
  */
-export async function mergeBatch(items: (HistoryItem & { watchedDate?: string })[], syncOrder: string[]): Promise<number> {
+export async function mergeBatch(
+  items: (HistoryItem & { watchedDate?: string })[],
+  syncOrder: string[],
+): Promise<number> {
   const { videos, order } = await loadAll();
   const now = Date.now();
   let added = 0;
   for (const item of items) {
     const prev = videos[item.videoId];
-    if (!prev) added++;
+    if (!prev) {
+      added++;
+    }
     // A play we recorded ourselves is more precise than the history page's day,
     // unless the history page shows a later day (a rewatch somewhere else).
     const recordedDay = prev?.watchedAt ? isoDate(new Date(prev.watchedAt)) : undefined;
-    const watchedDate = recordedDay && (!item.watchedDate || recordedDay >= item.watchedDate) ? recordedDay : item.watchedDate;
+    const watchedDate =
+      recordedDay && (!item.watchedDate || recordedDay >= item.watchedDate) ? recordedDay : item.watchedDate;
     // Keep progress we measured ourselves since the last sync; otherwise YouTube's figure wins.
     // YouTube doesn't know how far you got on Nebula, so its lower figure doesn't count then.
     const localNewer = prev?.progressAt && (prev.progressAt > (prev.lastSeenAt ?? 0)
@@ -35,11 +41,11 @@ export async function mergeBatch(items: (HistoryItem & { watchedDate?: string })
     videos[item.videoId] = {
       ...prev,
       ...stripUndefined(item),
-      ...(localNewer ? { progressPercent: prev!.progressPercent } : {}),
+      ...(localNewer ? { progressPercent: prev.progressPercent } : {}),
       watchedDate,
       firstSyncedAt: prev?.firstSyncedAt ?? now,
       lastSeenAt: now,
-    } as StoredVideo;
+    };
   }
   const seen = new Set(syncOrder);
   const newOrder = placeNebulaPlays([...syncOrder, ...order.filter((id) => !seen.has(id))], videos);
@@ -54,15 +60,21 @@ export function placeNebulaPlays(order: string[], videos: Record<string, StoredV
     return v?.watchedOn === 'nebula' && !!v.watchedAt && isoDate(new Date(v.watchedAt)) === v.watchedDate;
   };
   const plays = order.filter(isNebula).sort((a, b) => videos[a].watchedAt! - videos[b].watchedAt!);
-  if (!plays.length) return order;
+  if (!plays.length) {
+    return order;
+  }
   const out = order.filter((id) => !isNebula(id));
   for (const id of plays) {
     const { watchedAt, watchedDate } = videos[id];
     // Before the first video last watched earlier. On the same day that takes a recorded time.
     const i = out.findIndex((o) => {
       const v = videos[o];
-      if (!v?.watchedDate) return false;
-      return v.watchedDate < watchedDate! || (v.watchedDate === watchedDate && !!v.watchedAt && v.watchedAt < watchedAt!);
+      if (!v?.watchedDate) {
+        return false;
+      }
+      return (
+        v.watchedDate < watchedDate! || (v.watchedDate === watchedDate && !!v.watchedAt && v.watchedAt < watchedAt!)
+      );
     });
     out.splice(i < 0 ? out.length : i, 0, id);
   }
@@ -76,17 +88,25 @@ export async function recordWatch(e: WatchEvent): Promise<void> {
   const { videos, order } = await loadAll();
   const prev = videos[e.videoId];
   const now = Date.now();
-  const base: StoredVideo = prev ?? { videoId: e.videoId, title: '', isShort: e.isShort, firstSyncedAt: now, lastSeenAt: now };
+  const base: StoredVideo = prev ?? {
+    videoId: e.videoId,
+    title: '',
+    isShort: e.isShort,
+    firstSyncedAt: now,
+    lastSeenAt: now,
+  };
   videos[e.videoId] = {
     ...base,
-    ...(prev?.title ? {} : stripUndefined({ title: e.title, channelName: e.channelName, channelId: e.channelId, duration: e.duration })),
+    ...(prev?.title
+      ? {}
+      : stripUndefined({ title: e.title, channelName: e.channelName, channelId: e.channelId, duration: e.duration })),
     videoId: e.videoId,
     isShort: prev?.isShort ?? e.isShort,
     watchedOn: e.via,
     watchedAt: e.at,
     watchedDate: isoDate(new Date(e.at)),
     watchTimes: [e.at, ...(prev?.watchTimes ?? [])].slice(0, MAX_WATCH_TIMES),
-  } as StoredVideo;
+  };
   await browser.storage.local.set({ videos, order: [e.videoId, ...order.filter((id) => id !== e.videoId)] });
 }
 
@@ -96,7 +116,9 @@ function stripUndefined<T extends object>(o: T): Partial<T> {
 
 export async function saveSubscriptions(channels: ChannelItem[]): Promise<void> {
   // An empty list most likely means the page didn't load properly, so keep what we had.
-  if (!channels.length) return;
+  if (!channels.length) {
+    return;
+  }
   await browser.storage.local.set({ subscriptions: { fetchedAt: Date.now(), channels } satisfies Subscriptions });
 }
 
@@ -135,7 +157,9 @@ export async function saveLikes(items: HistoryItem[], complete: boolean): Promis
   const prev = (await browser.storage.local.get('likes')).likes as Likes | undefined;
   const now = Date.now();
   const videos: Likes['videos'] = complete ? {} : { ...(prev?.videos ?? {}) };
-  for (const it of items) videos[it.videoId] = { ...it, likedSeenAt: prev?.videos[it.videoId]?.likedSeenAt ?? now };
+  for (const it of items) {
+    videos[it.videoId] = { ...it, likedSeenAt: prev?.videos[it.videoId]?.likedSeenAt ?? now };
+  }
   const ids = items.map((i) => i.videoId);
   const seen = new Set(ids);
   const order = complete ? ids : [...ids, ...(prev?.order ?? []).filter((id) => !seen.has(id) && videos[id])];
@@ -153,7 +177,9 @@ export async function markChannelVisited(channelId: string): Promise<void> {
 export async function recordProgress(videoId: string, percent: number): Promise<void> {
   const { videos } = await loadAll();
   const v = videos[videoId];
-  if (!v) return;
+  if (!v) {
+    return;
+  }
   v.progressPercent = percent;
   v.progressAt = Date.now();
   await browser.storage.local.set({ videos });

@@ -3,85 +3,151 @@ import type { NebulaHistoryRead } from './nebularead.ts';
 import type { HistoryItem } from './parse.ts';
 import { busyTasks, clearBusy, setBusy } from './busy.ts';
 import { setupDevReload } from './devreload.ts';
-import { applyNebulaHistory, fetchNebulaHistory, NEBULA_ORIGINS, nebulaPlay, nebulaProgressVideo, rematchSoon, syncNebula } from './nebulasync.ts';
-import { loadAll, mergeBatch, recordProgress, recordWatch, replaceAll, saveFeed, saveLikes, saveSubscriptions } from './storage.ts';
+import { makeQueue } from './queue.ts';
+import { tell } from './tell.ts';
+import {
+  applyNebulaHistory,
+  fetchNebulaHistory,
+  NEBULA_ORIGINS,
+  nebulaPlay,
+  nebulaProgressVideo,
+  rematchSoon,
+  syncNebula,
+} from './nebulasync.ts';
+import {
+  loadAll,
+  mergeBatch,
+  recordProgress,
+  recordWatch,
+  replaceAll,
+  saveFeed,
+  saveLikes,
+  saveSubscriptions,
+} from './storage.ts';
 
 const APP_URL = browser.runtime.getURL('app.html');
 void setupDevReload();
 
-browser.action.onClicked.addListener(async () => {
+async function openApp(): Promise<void> {
   const [existing] = await browser.tabs.query({ url: APP_URL });
   if (existing?.id !== undefined) {
     await browser.tabs.update(existing.id, { active: true });
   } else {
     await browser.tabs.create({ url: APP_URL });
   }
-});
+}
+browser.action.onClicked.addListener(() => void openApp());
 
 // Sync state for the current run.
 let syncOrder: string[] = [];
-let writeChain: Promise<unknown> = Promise.resolve();
 let tabWeOpened: number | undefined;
 let running = false;
 let syncIsFull = false;
 
 const logError = (e: unknown) => console.log('[Tubarium]', e);
 
+/** Every change to the stored history goes through here, so no two of them overwrite each other. */
+const inTurn = makeQueue();
+
+/** The same, for a change nobody waits for. */
+async function writeInTurn(write: () => Promise<unknown>): Promise<void> {
+  try {
+    await inTurn(write);
+  } catch (e) {
+    logError(e);
+  }
+}
+
 // New uploads, suggestions or likes may have a Nebula version: look again.
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local') return;
-  if (Object.keys(changes).some((k) => ['subscriptions', 'subsFeed', 'discoverRelated', 'likes', 'nebulaOverrides'].includes(k) || k.startsWith('channel:'))) rematchSoon();
+  if (area !== 'local') {
+    return;
+  }
+  if (
+    Object.keys(changes).some(
+      (k) =>
+        ['subscriptions', 'subsFeed', 'discoverRelated', 'likes', 'nebulaOverrides'].includes(k) ||
+        k.startsWith('channel:'),
+    )
+  ) {
+    rematchSoon();
+  }
   // A clip that was only known on Nebula may now have a YouTube version, or the other way round.
-  if (changes.nebulaMatches) writeChain = writeChain.then(applyNebulaHistory).catch(logError);
+  if (changes.nebulaMatches) {
+    void writeInTurn(applyNebulaHistory);
+  }
 });
 
 browser.runtime.onMessage.addListener((raw: unknown, sender) => {
   const msg = raw as Message;
-  if (msg.type === 'getBusy') return Promise.resolve(busyTasks());
+  if (msg.type === 'getBusy') {
+    return Promise.resolve(busyTasks());
+  }
   if (msg.type === 'startSync') {
     void startSync(msg.full);
     return;
   }
   if (msg.type === 'saveBatch') {
-    if (msg.first) syncOrder = [];
-    for (const it of msg.items) if (!syncOrder.includes(it.videoId)) syncOrder.push(it.videoId);
+    if (msg.first) {
+      syncOrder = [];
+    }
+    for (const it of msg.items) {
+      if (!syncOrder.includes(it.videoId)) {
+        syncOrder.push(it.videoId);
+      }
+    }
     const order = [...syncOrder];
-    const p = (writeChain = writeChain.then(() => mergeBatch(msg.items, order)));
-    return p; // resolves to the number of new videos
+    return inTurn(() => mergeBatch(msg.items, order)); // resolves to the number of new videos
   }
   if (msg.type === 'restore') {
     // In turn with the other writes, so none of them puts back what it read before the restore.
-    const p = writeChain.then(() => replaceAll(msg.data));
-    writeChain = p.catch(logError);
-    return p; // resolves to what was stored before
+    return inTurn(() => replaceAll(msg.data)); // resolves to what was stored before
   }
-  if (msg.type === 'saveSubs') return (writeChain = writeChain.then(() => saveSubscriptions(msg.channels)));
-  if (msg.type === 'saveFeed') return (writeChain = writeChain.then(() => saveFeed(msg.items)));
-  if (msg.type === 'saveLikes') return (writeChain = writeChain.then(() => saveLikes(msg.items, msg.complete)));
-  if (msg.type === 'fetchChannel') return fetchChannel(msg.channelId, msg.continuation, msg.pages);
-  if (msg.type === 'scanChannels') return scanChannels(msg.channelIds, msg.pages);
-  if (msg.type === 'findRelated') return findRelated(msg.seeds);
+  if (msg.type === 'saveSubs') {
+    return inTurn(() => saveSubscriptions(msg.channels));
+  }
+  if (msg.type === 'saveFeed') {
+    return inTurn(() => saveFeed(msg.items));
+  }
+  if (msg.type === 'saveLikes') {
+    return inTurn(() => saveLikes(msg.items, msg.complete));
+  }
+  if (msg.type === 'fetchChannel') {
+    return fetchChannel(msg.channelId, msg.continuation, msg.pages);
+  }
+  if (msg.type === 'scanChannels') {
+    return scanChannels(msg.channelIds, msg.pages);
+  }
+  if (msg.type === 'findRelated') {
+    return findRelated(msg.seeds);
+  }
   if (msg.type === 'watchProgress') {
-    writeChain = writeChain.then(() => recordProgress(msg.videoId, msg.percent));
+    void writeInTurn(() => recordProgress(msg.videoId, msg.percent));
     return;
   }
   if (msg.type === 'watched') {
-    writeChain = writeChain.then(() => recordWatch(msg.event));
+    void writeInTurn(() => recordWatch(msg.event));
     return;
   }
-  if (msg.type === 'syncNebula') return syncNebula(!!msg.full);
+  if (msg.type === 'syncNebula') {
+    return syncNebula(!!msg.full);
+  }
   if (msg.type === 'nebulaWatched') {
-    writeChain = writeChain.then(async () => {
+    void writeInTurn(async () => {
       const event = await nebulaPlay(msg.slug, msg.at, msg.duration);
-      if (event) await recordWatch(event);
-    }).catch(logError);
+      if (event) {
+        await recordWatch(event);
+      }
+    });
     return;
   }
   if (msg.type === 'nebulaProgress') {
-    writeChain = writeChain.then(async () => {
+    void writeInTurn(async () => {
       const videoId = await nebulaProgressVideo(msg.slug, msg.duration);
-      if (videoId) await recordProgress(videoId, msg.percent);
-    }).catch(logError);
+      if (videoId) {
+        await recordProgress(videoId, msg.percent);
+      }
+    });
     return;
   }
   if (msg.type === 'progress') {
@@ -89,15 +155,20 @@ browser.runtime.onMessage.addListener((raw: unknown, sender) => {
       void browser.storage.local.set({ lastSyncAt: Date.now() });
       void importNebula(syncIsFull);
     }
-    if (msg.progress.state !== 'running') finishSync();
-    else setBusy('sync', msg.progress.message ?? `Reading your YouTube history… ${msg.progress.found} videos so far`);
+    if (msg.progress.state !== 'running') {
+      finishSync();
+    } else {
+      setBusy('sync', msg.progress.message ?? `Reading your YouTube history… ${msg.progress.found} videos so far`);
+    }
     return;
   }
   void sender;
 });
 
 async function startSync(full: boolean): Promise<void> {
-  if (running) return;
+  if (running) {
+    return;
+  }
   running = true;
   setBusy('sync', 'Opening YouTube to sync…');
   syncIsFull = full;
@@ -116,12 +187,14 @@ async function startSync(full: boolean): Promise<void> {
 let importing = false;
 
 function nebulaStatus(text: string): void {
-  void browser.runtime.sendMessage({ type: 'nebulaStatus', text } satisfies Message).catch(() => {});
+  void tell({ type: 'nebulaStatus', text });
 }
 
 /** After a YouTube sync: reads your Nebula history in a background tab, refreshes the matches, and merges the two. */
 async function importNebula(full: boolean): Promise<void> {
-  if (importing || !(await browser.permissions.contains(NEBULA_ORIGINS))) return;
+  if (importing || !(await browser.permissions.contains(NEBULA_ORIGINS))) {
+    return;
+  }
   importing = true;
   let tabId: number | undefined;
   let text = '';
@@ -130,24 +203,43 @@ async function importNebula(full: boolean): Promise<void> {
     setBusy('nebulaHistory', 'Reading your Nebula history…');
     tabId = await openTab('https://nebula.tv/library/watch-history');
     const id = tabId;
-    const got = await fetchNebulaHistory(full, async (known, all) => (await sendWhenReady(id, { type: 'readNebulaHistory', known, full: all })) as NebulaHistoryRead);
-    if (!got.signedIn) text = 'Nebula history not read: you’re not signed in to nebula.tv in this Firefox.';
-    else if (!got.plays.length && got.skipped) text = 'Nebula history not read: its entries had an unexpected format.';
+    const got = await fetchNebulaHistory(
+      full,
+      async (known, all) =>
+        (await sendWhenReady(id, { type: 'readNebulaHistory', known, full: all })) as NebulaHistoryRead,
+    );
+    if (!got.signedIn) {
+      text = 'Nebula history not read: you’re not signed in to nebula.tv in this Firefox.';
+    } else if (!got.plays.length && got.skipped) {
+      text = 'Nebula history not read: its entries had an unexpected format.';
+    }
   } catch (e) {
     logError(e);
     text = `Reading your Nebula history failed: ${e instanceof Error ? e.message : String(e)}`;
   } finally {
-    if (tabId !== undefined) void browser.tabs.remove(tabId).catch(() => {});
+    if (tabId !== undefined) {
+      void closeTab(tabId);
+    }
   }
   try {
-    const failed = await syncNebula(full).catch((e) => (logError(e), undefined));
-    await (writeChain = writeChain.then(applyNebulaHistory).catch(logError));
+    let failed: number | undefined;
+    try {
+      failed = await syncNebula(full);
+    } catch (e) {
+      logError(e);
+    }
+    await writeInTurn(applyNebulaHistory);
     if (!text) {
       const { videos } = await loadAll();
-      text = `${Object.values(videos).filter((v) => v.watchedOn === 'nebula').length} clips in your history were last watched on Nebula.`;
+      text = `${Object.values(videos).filter((v) => v.watchedOn === 'nebula').length} clips ` +
+        `in your history were last watched on Nebula.`;
     }
-    if (failed === undefined) text += ' Reading Nebula’s channel list failed; the next sync tries again.';
-    else if (failed) text += ` The new clips of ${failed} Nebula ${failed === 1 ? 'channel' : 'channels'} couldn’t be read; the next sync tries again.`;
+    if (failed === undefined) {
+      text += ' Reading Nebula’s channel list failed; the next sync tries again.';
+    } else if (failed) {
+      text += ` The new clips of ${failed} Nebula ${failed === 1 ? 'channel' : 'channels'} ` +
+        `couldn’t be read; the next sync tries again.`;
+    }
   } finally {
     importing = false;
     clearBusy('nebulaHistory');
@@ -157,7 +249,9 @@ async function importNebula(full: boolean): Promise<void> {
 
 // Closing the background tab ends the sync, so say so instead of looking busy forever.
 browser.tabs.onRemoved.addListener((tabId) => {
-  if (!running || tabId !== tabWeOpened) return;
+  if (!running || tabId !== tabWeOpened) {
+    return;
+  }
   tabWeOpened = undefined;
   broadcast({ state: 'error', pages: 0, found: 0, added: 0, message: 'the background YouTube tab was closed' });
   finishSync();
@@ -167,20 +261,24 @@ function finishSync(): void {
   running = false;
   clearBusy('sync');
   if (tabWeOpened !== undefined) {
-    void browser.tabs.remove(tabWeOpened).catch(() => {});
+    void closeTab(tabWeOpened);
     tabWeOpened = undefined;
   }
 }
 
 function broadcast(progress: SyncProgress): void {
-  void browser.runtime.sendMessage({ type: 'progress', progress } satisfies Message).catch(() => {});
+  void tell({ type: 'progress', progress });
 }
 
 /**
  * Loads a channel's uploads in a background YouTube tab, appends them to the
  * cached list in storage under "channel:<id>", and returns the updated cache.
  */
-async function fetchChannel(channelId: string, continuation: string | undefined, pages: number): Promise<ChannelUploads> {
+async function fetchChannel(
+  channelId: string,
+  continuation: string | undefined,
+  pages: number,
+): Promise<ChannelUploads> {
   const task = `channel:${channelId}`;
   setBusy(task, continuation ? 'Loading older uploads…' : 'Loading this channel’s uploads…');
   let tabId: number | undefined;
@@ -190,11 +288,17 @@ async function fetchChannel(channelId: string, continuation: string | undefined,
     return await saveChannelPage(channelId, continuation, page);
   } finally {
     clearBusy(task);
-    if (tabId !== undefined) void browser.tabs.remove(tabId).catch(() => {});
+    if (tabId !== undefined) {
+      void closeTab(tabId);
+    }
   }
 }
 
-async function saveChannelPage(channelId: string, continuation: string | undefined, page: ChannelPage): Promise<ChannelUploads> {
+async function saveChannelPage(
+  channelId: string,
+  continuation: string | undefined,
+  page: ChannelPage,
+): Promise<ChannelUploads> {
   const key = `channel:${channelId}`;
   const prev = continuation ? ((await browser.storage.local.get(key))[key] as ChannelUploads | undefined) : undefined;
   const seen = new Set(prev?.items.map((i) => i.videoId));
@@ -215,14 +319,19 @@ async function saveChannelPage(channelId: string, continuation: string | undefin
 let discovering = false;
 
 function discoverProgress(text: string, done = false): void {
-  if (done) clearBusy('discover');
-  else setBusy('discover', text);
-  void browser.runtime.sendMessage({ type: 'discoverProgress', text, done } satisfies Message).catch(() => {});
+  if (done) {
+    clearBusy('discover');
+  } else {
+    setBusy('discover', text);
+  }
+  void tell({ type: 'discoverProgress', text, done });
 }
 
 /** Runs one Discover job in a single background YouTube tab, one at a time. */
 async function inDiscoverTab(job: (tabId: number) => Promise<string>): Promise<void> {
-  if (discovering) return;
+  if (discovering) {
+    return;
+  }
   discovering = true;
   discoverProgress('Opening YouTube…');
   let tabId: number | undefined;
@@ -233,7 +342,9 @@ async function inDiscoverTab(job: (tabId: number) => Promise<string>): Promise<v
     discoverProgress(`Failed: ${e instanceof Error ? e.message : String(e)}`, true);
   } finally {
     discovering = false;
-    if (tabId !== undefined) void browser.tabs.remove(tabId).catch(() => {});
+    if (tabId !== undefined) {
+      void closeTab(tabId);
+    }
   }
 }
 
@@ -296,16 +407,25 @@ async function openTab(url: string): Promise<number> {
   return tab.id!;
 }
 
+async function closeTab(tabId: number): Promise<void> {
+  try {
+    await browser.tabs.remove(tabId);
+  } catch {
+    // It was closed already.
+  }
+}
+
 /** The content script may not be loaded yet in a fresh tab, so retry for a while. */
 async function sendWhenReady(tabId: number, msg: Message): Promise<unknown> {
   for (let i = 0; i < 40; i++) {
-    let reached = false;
     try {
       // A "receiving end does not exist" error means the script isn't there yet;
       // anything the script itself throws is passed on.
-      return await browser.tabs.sendMessage(tabId, msg).then((r) => ((reached = true), r));
+      return (await browser.tabs.sendMessage(tabId, msg)) as unknown;
     } catch (e) {
-      if (reached || !/Receiving end does not exist|Could not establish connection/i.test(String(e))) throw e;
+      if (!/Receiving end does not exist|Could not establish connection/i.test(String(e))) {
+        throw e;
+      }
       await new Promise((r) => setTimeout(r, 500));
     }
   }

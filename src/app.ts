@@ -1,16 +1,43 @@
 import { backupFileName, describeData, makeBackup, parseBackup, type Backup, type Stored } from './backup.ts';
 import { BUSY_STALE_MS } from './busy.ts';
-import type { BusyTask, ChannelUploads, Likes, Message, StoredRelated, StoredVideo, SubsFeed, Subscriptions, SyncProgress } from './messages.ts';
+import type {
+  BusyTask,
+  ChannelUploads,
+  Likes,
+  Message,
+  StoredRelated,
+  StoredVideo,
+  SubsFeed,
+  Subscriptions,
+  SyncProgress,
+} from './messages.ts';
 import { channelTastes, missedHits, parseViews, pickSeeds, rankRelated, type Upload } from './recommend.ts';
 import { markChannelVisited } from './storage.ts';
 import type { HistoryItem } from './parse.ts';
 import { loadAll } from './storage.ts';
 import { channelKey, matchesQuery, summarizeChannels } from './channels.ts';
 import { agoToTime, isoDate } from './dates.ts';
-import { nebulaChannelUrl, nebulaVideoUrl, type NebulaDirectory, type NebulaMatches, type NebulaOverrides } from './nebula.ts';
+import {
+  nebulaChannelUrl,
+  nebulaVideoUrl,
+  type NebulaDirectory,
+  type NebulaMatches,
+  type NebulaOverrides,
+} from './nebula.ts';
 import { nebulaOnlySlug } from './nebulahistory.ts';
 import { loadThumb, thumbSources } from './thumbs.ts';
-import { groupTags, loadTags, saveTags, suggestTags, tagChannel, tagCounts, tagLabel, untagChannel, type TagState } from './tags.ts';
+import { tell } from './tell.ts';
+import {
+  groupTags,
+  loadTags,
+  saveTags,
+  suggestTags,
+  tagChannel,
+  tagCounts,
+  tagLabel,
+  untagChannel,
+  type TagState,
+} from './tags.ts';
 
 const YT = { origins: ['https://www.youtube.com/*'] };
 const NEBULA = { origins: ['https://nebula.tv/*', 'https://content.api.nebula.app/*'] };
@@ -60,25 +87,41 @@ let nebula: NebulaMatches = { channels: {}, clips: {} };
 /** Your 1–5 star rating per channel id. */
 let ratings: Record<string, number> = {};
 type ChannelSort = 'new' | 'latest' | 'rating' | 'name';
-const SORT_LABELS: Record<ChannelSort, string> = { new: 'New uploads first', latest: 'Latest upload', rating: 'Rating', name: 'Name' };
+const SORT_LABELS: Record<ChannelSort, string> = {
+  new: 'New uploads first',
+  latest: 'Latest upload',
+  rating: 'Rating',
+  name: 'Name',
+};
 let channelSort: ChannelSort = 'new';
 /** Channels page: show only channels with new uploads. */
 let onlyNew = false;
 
+/** Stores a choice you made on the page, and shows the page with it. */
+async function saveAndRender(values: Record<string, unknown>): Promise<void> {
+  await browser.storage.local.set(values);
+  await render();
+}
+
 /** Five stars. Click one to rate; click the current rating again to clear it. */
 function starWidget(channel: string): HTMLElement {
   const current = ratings[channel] ?? 0;
-  const wrap = el('span', { className: 'stars', title: current ? `Rated ${current} of 5. Click the same star to clear.` : 'Rate this channel' });
+  const wrap = el('span', {
+    className: 'stars',
+    title: current ? `Rated ${current} of 5. Click the same star to clear.` : 'Rate this channel',
+  });
   for (let n = 1; n <= 5; n++) {
     const b = el('button', { className: n <= current ? 'star on' : 'star', textContent: '★', draggable: false });
     b.setAttribute('aria-label', `${n} star${n > 1 ? 's' : ''}`);
-    b.addEventListener('click', async (e) => {
+    b.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (n === current) delete ratings[channel];
-      else ratings[channel] = n;
-      await browser.storage.local.set({ channelRatings: ratings });
-      await render();
+      if (n === current) {
+        delete ratings[channel];
+      } else {
+        ratings[channel] = n;
+      }
+      void saveAndRender({ channelRatings: ratings });
     });
     wrap.append(b);
   }
@@ -99,7 +142,9 @@ function sortChannels(list: ChannelCard[]): ChannelCard[] {
   return [...list].sort((a, b) => {
     for (const cmp of order) {
       const r = cmp(a, b);
-      if (r) return r;
+      if (r) {
+        return r;
+      }
     }
     return 0;
   });
@@ -114,10 +159,14 @@ const PLAYED_PERCENT = 90;
  * information at all counts as played, since there's no way to tell.
  */
 function isSeen(videoId: string, videos: Record<string, StoredVideo>, seenPercent?: number): boolean {
-  if (marked[videoId] || notInterested[videoId] || likes?.videos[videoId]) return true;
+  if (marked[videoId] || notInterested[videoId] || likes?.videos[videoId]) {
+    return true;
+  }
   const v = videos[videoId];
   const percent = Math.max(v?.progressPercent ?? -1, seenPercent ?? -1);
-  if (percent >= 0) return percent >= PLAYED_PERCENT;
+  if (percent >= 0) {
+    return percent >= PLAYED_PERCENT;
+  }
   return !!v;
 }
 
@@ -128,8 +177,11 @@ function progressOf(videoId: string, videos: Record<string, StoredVideo>, seenPe
 }
 
 async function setNotInterested(v: Video, on: boolean): Promise<void> {
-  if (on) notInterested[v.videoId] = Date.now();
-  else delete notInterested[v.videoId];
+  if (on) {
+    notInterested[v.videoId] = Date.now();
+  } else {
+    delete notInterested[v.videoId];
+  }
   await browser.storage.local.set({ notInterested });
   await render();
   if (!on) {
@@ -147,8 +199,11 @@ async function setNotInterested(v: Video, on: boolean): Promise<void> {
 async function setMarked(ids: string[], on: boolean): Promise<void> {
   const now = Date.now();
   for (const id of ids) {
-    if (on) marked[id] = now;
-    else delete marked[id];
+    if (on) {
+      marked[id] = now;
+    } else {
+      delete marked[id];
+    }
   }
   await browser.storage.local.set({ markedWatched: marked });
   await render();
@@ -156,9 +211,17 @@ async function setMarked(ids: string[], on: boolean): Promise<void> {
 
 // ---------- elements ----------
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string | undefined)[]): HTMLElementTagNameMap[K] {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> = {},
+  ...children: (Node | string | undefined)[]
+): HTMLElementTagNameMap[K] {
   const node = Object.assign(document.createElement(tag), props);
-  for (const c of children) if (c !== undefined) node.append(c);
+  for (const c of children) {
+    if (c !== undefined) {
+      node.append(c);
+    }
+  }
   return node;
 }
 
@@ -167,7 +230,9 @@ type Video = HistoryItem & Partial<StoredVideo> & { publishedAt?: number };
 /** Where a click opens the clip: Nebula if it's there and you prefer that, otherwise YouTube. */
 function watchUrl(v: Video): string {
   const only = nebulaOnlySlug(v.videoId);
-  if (only) return nebulaVideoUrl(only);
+  if (only) {
+    return nebulaVideoUrl(only);
+  }
   const n = nebula.clips[v.videoId];
   return n && preferNebula.checked ? nebulaVideoUrl(n.slug) : youtubeUrl(v);
 }
@@ -178,7 +243,9 @@ function nebulaBadge(title: string): HTMLElement {
 
 /** Opens on youtube.com with the extension's clean mode (see clean.ts). */
 function youtubeUrl(v: Video): string {
-  return v.isShort ? `https://www.youtube.com/shorts/${v.videoId}` : `https://www.youtube.com/watch?v=${v.videoId}&byt=1`;
+  return v.isShort
+    ? `https://www.youtube.com/shorts/${v.videoId}`
+    : `https://www.youtube.com/watch?v=${v.videoId}&byt=1`;
 }
 
 function thumb(v: Video): HTMLElement {
@@ -195,29 +262,65 @@ function channelHref(key: string): string {
 }
 
 /** One video. The thumbnail and title open the video; the channel name opens its channel page. */
-function videoRow(v: Video, opts: { watched?: boolean; showChannel?: boolean; markable?: boolean; why?: string; subscribed?: boolean; history?: boolean } = {}): HTMLLIElement {
+function videoRow(
+  v: Video,
+  opts: {
+    watched?: boolean;
+    showChannel?: boolean;
+    markable?: boolean;
+    why?: string;
+    subscribed?: boolean;
+    history?: boolean;
+  } = {},
+): HTMLLIElement {
   const link = () => el('a', { href: watchUrl(v), target: '_blank', rel: 'noreferrer' });
   const title = link();
   title.className = 'title';
   title.textContent = v.title || v.videoId;
   const titleLine = el('div', {}, title);
-  if (v.isShort) titleLine.append(el('span', { className: 'tag', textContent: 'Short' }));
-  if (likes?.videos[v.videoId]) titleLine.append(el('span', { className: 'tag liked', textContent: '👍 Liked' }));
+  if (v.isShort) {
+    titleLine.append(el('span', { className: 'tag', textContent: 'Short' }));
+  }
+  if (likes?.videos[v.videoId]) {
+    titleLine.append(el('span', { className: 'tag liked', textContent: '👍 Liked' }));
+  }
   const onNebula = nebula.clips[v.videoId];
-  if (nebulaOnlySlug(v.videoId)) titleLine.append(nebulaBadge('Watched on Nebula. No YouTube version found.'));
-  if (onNebula) titleLine.append(nebulaBadge(`On Nebula as “${onNebula.title}”`));
+  if (nebulaOnlySlug(v.videoId)) {
+    titleLine.append(nebulaBadge('Watched on Nebula. No YouTube version found.'));
+  }
+  if (onNebula) {
+    titleLine.append(nebulaBadge(`On Nebula as “${onNebula.title}”`));
+  }
   if (opts.subscribed !== undefined) {
-    titleLine.append(el('span', { className: opts.subscribed ? 'tag sub' : 'tag not-sub', textContent: opts.subscribed ? 'Subscribed' : 'Not subscribed' }));
+    titleLine.append(
+      el('span', {
+        className: opts.subscribed ? 'tag sub' : 'tag not-sub',
+        textContent: opts.subscribed ? 'Subscribed' : 'Not subscribed',
+      }),
+    );
   }
   const isMarked = !!marked[v.videoId];
-  if (opts.watched) titleLine.append(el('span', { className: 'tag', textContent: isMarked && !opts.markable ? 'Watched' : isMarked ? 'Marked watched' : 'Watched' }));
+  if (opts.watched) {
+    titleLine.append(
+      el('span', {
+        className: 'tag',
+        textContent: isMarked && !opts.markable ? 'Watched' : isMarked ? 'Marked watched' : 'Watched',
+      }),
+    );
+  }
   const meta = el('div', { className: 'meta' });
   const key = v.channelId ?? (v.channelName ? idByName.get(v.channelName) : undefined) ?? channelKey(v);
   const parts: (string | Node)[] = [];
   if (opts.showChannel !== false && v.channelName) {
-    parts.push(key ? el('a', { className: 'chan', href: channelHref(key), textContent: v.channelName }) : v.channelName);
+    parts.push(
+      key ? el('a', { className: 'chan', href: channelHref(key), textContent: v.channelName }) : v.channelName,
+    );
   }
-  for (const t of [publishedLabel(v), watchedText(v), progressLabel(v), v.viewCountText]) if (t) parts.push(t);
+  for (const t of [publishedLabel(v), watchedText(v), progressLabel(v), v.viewCountText]) {
+    if (t) {
+      parts.push(t);
+    }
+  }
   // The other site, for when you'd rather watch it there this time.
   if (onNebula) {
     parts.push(el('a', {
@@ -230,7 +333,9 @@ function videoRow(v: Video, opts: { watched?: boolean; showChannel?: boolean; ma
   const thumbLink = link();
   thumbLink.append(thumb(v));
   const text = el('div', {}, titleLine, meta);
-  if (opts.why) text.append(el('div', { className: 'why', textContent: opts.why }));
+  if (opts.why) {
+    text.append(el('div', { className: 'why', textContent: opts.why }));
+  }
   // Videos in your real history can't be unmarked; ones you only marked can.
   if (opts.markable && (!opts.watched || isMarked)) {
     const btn = el('button', { className: 'secondary mark', textContent: isMarked ? 'Unmark' : 'Mark watched' });
@@ -239,7 +344,9 @@ function videoRow(v: Video, opts: { watched?: boolean; showChannel?: boolean; ma
   }
   if (opts.history) {
     const off = !!notInterested[v.videoId];
-    if (off) titleLine.append(el('span', { className: 'tag', textContent: 'Not interested' }));
+    if (off) {
+      titleLine.append(el('span', { className: 'tag', textContent: 'Not interested' }));
+    }
     const no = el('button', {
       className: 'secondary mark',
       textContent: off ? 'Interested after all' : 'Not interested',
@@ -249,11 +356,20 @@ function videoRow(v: Video, opts: { watched?: boolean; showChannel?: boolean; ma
     text.append(no);
   }
   if (opts.markable && !opts.watched) {
-    const no = el('button', { className: 'secondary mark', textContent: 'Not interested', title: 'Hide this clip from your channel lists and Discover' });
+    const no = el('button', {
+      className: 'secondary mark',
+      textContent: 'Not interested',
+      title: 'Hide this clip from your channel lists and Discover',
+    });
     no.addEventListener('click', () => void setNotInterested(v, true));
     text.append(' ', no);
   }
-  return el('li', { className: opts.watched || (opts.history && notInterested[v.videoId]) ? 'video seen' : 'video' }, thumbLink, text);
+  return el(
+    'li',
+    { className: opts.watched || (opts.history && notInterested[v.videoId]) ? 'video seen' : 'video' },
+    thumbLink,
+    text,
+  );
 }
 
 function progressBar(percent: number): HTMLElement {
@@ -264,7 +380,9 @@ function progressBar(percent: number): HTMLElement {
 
 /** "Finished" from 90% on, otherwise "45% watched". */
 function progressLabel(v: Video): string | undefined {
-  if (v.progressPercent === undefined) return undefined;
+  if (v.progressPercent === undefined) {
+    return undefined;
+  }
   return v.progressPercent >= PLAYED_PERCENT ? 'Finished' : `${v.progressPercent}% watched`;
 }
 
@@ -272,8 +390,14 @@ function progressLabel(v: Video): string | undefined {
 
 /** "Posted 3 Dec 2026 (10 days ago)". YouTube only gives a relative age, so older dates are approximate. */
 function publishedLabel(v: Video): string | undefined {
-  if (!v.publishedAt) return v.publishedText;
-  const date = new Date(v.publishedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  if (!v.publishedAt) {
+    return v.publishedText;
+  }
+  const date = new Date(v.publishedAt).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
   const approx = Date.now() - v.publishedAt > 30 * 86_400_000 ? '~' : '';
   return `Posted ${approx}${date}${v.publishedText ? ` (${v.publishedText})` : ''}`;
 }
@@ -285,8 +409,12 @@ function parseIso(d: string): Date {
 
 function dayHeading(d: string): string {
   const today = new Date();
-  if (d === isoDate(today)) return 'Today';
-  if (d === isoDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) return 'Yesterday';
+  if (d === isoDate(today)) {
+    return 'Today';
+  }
+  if (d === isoDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) {
+    return 'Yesterday';
+  }
   const date = parseIso(d);
   return date.toLocaleDateString(undefined, {
     weekday: 'long', day: 'numeric', month: 'long',
@@ -297,22 +425,47 @@ function dayHeading(d: string): string {
 /** "Watched 21:04" when we recorded the exact time that day, otherwise the date. */
 function watchedText(v: Video): string | undefined {
   if (v.watchedAt && isoDate(new Date(v.watchedAt)) === v.watchedDate) {
-    return `Watched ${new Date(v.watchedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+    return `Watched ${new Date(v.watchedAt).toLocaleString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })}`;
   }
-  if (v.watchedDate) return `Watched ${parseIso(v.watchedDate).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  if (v.watchedDate) {
+    return `Watched ${parseIso(v.watchedDate).toLocaleDateString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })}`;
+  }
   return undefined;
 }
 
 // ---------- views ----------
 
-type Route = { view: 'history' } | { view: 'channels' } | { view: 'discover' } | { view: 'settings' } | { view: 'channel'; key: string };
+type Route =
+  | { view: 'history' }
+  | { view: 'channels' }
+  | { view: 'discover' }
+  | { view: 'settings' }
+  | { view: 'channel'; key: string };
 
 function route(): Route {
   const h = decodeURIComponent(location.hash.slice(1));
-  if (h === 'channels') return { view: 'channels' };
-  if (h === 'discover') return { view: 'discover' };
-  if (h === 'settings') return { view: 'settings' };
-  if (h.startsWith('channel=')) return { view: 'channel', key: h.slice('channel='.length) };
+  if (h === 'channels') {
+    return { view: 'channels' };
+  }
+  if (h === 'discover') {
+    return { view: 'discover' };
+  }
+  if (h === 'settings') {
+    return { view: 'settings' };
+  }
+  if (h.startsWith('channel=')) {
+    return { view: 'channel', key: h.slice('channel='.length) };
+  }
   return { view: 'history' };
 }
 
@@ -320,11 +473,28 @@ async function render(): Promise<void> {
   renderPending = false;
   const r = route();
   const navView = r.view === 'channel' ? 'channels' : r.view;
-  for (const a of document.querySelectorAll<HTMLAnchorElement>('nav a')) a.classList.toggle('active', a.dataset.view === navView);
+  for (const a of document.querySelectorAll<HTMLAnchorElement>('nav a')) {
+    a.classList.toggle('active', a.dataset.view === navView);
+  }
   document.body.classList.toggle('on-settings', r.view === 'settings');
-  search.placeholder = r.view === 'channels' ? 'Search your channels' : r.view === 'channel' ? 'Search this channel' : r.view === 'discover' ? 'Search these suggestions' : 'Search your history';
+  search.placeholder =
+    r.view === 'channels'
+      ? 'Search your channels'
+      : r.view === 'channel'
+        ? 'Search this channel'
+        : r.view === 'discover'
+          ? 'Search these suggestions'
+          : 'Search your history';
   const data = await loadAll();
-  const extra = await browser.storage.local.get(['nebulaMatches', 'likes', 'markedWatched', 'notInterested', 'channelRatings', 'channelSort', 'channelOnlyNew']);
+  const extra = await browser.storage.local.get([
+    'nebulaMatches',
+    'likes',
+    'markedWatched',
+    'notInterested',
+    'channelRatings',
+    'channelSort',
+    'channelOnlyNew',
+  ]);
   marked = (extra.markedWatched as Record<string, number> | undefined) ?? {};
   notInterested = (extra.notInterested as Record<string, number> | undefined) ?? {};
   likes = extra.likes as Likes | undefined;
@@ -332,12 +502,22 @@ async function render(): Promise<void> {
   ratings = (extra.channelRatings as Record<string, number> | undefined) ?? {};
   channelSort = (extra.channelSort as ChannelSort | undefined) ?? 'new';
   onlyNew = !!extra.channelOnlyNew;
-  idByName = new Map(Object.values(data.videos).filter((v) => v.channelId && v.channelName).map((v) => [v.channelName!, v.channelId!]));
-  if (r.view === 'settings') await renderSettings();
-  else if (r.view === 'channels') await renderChannels(data.videos, data.order);
-  else if (r.view === 'channel') await renderChannel(r.key, data.videos, data.order);
-  else if (r.view === 'discover') await renderDiscover(data.videos, data.order);
-  else renderHistory(data.videos, data.order);
+  idByName = new Map(
+    Object.values(data.videos)
+      .filter((v) => v.channelId && v.channelName)
+      .map((v) => [v.channelName!, v.channelId!]),
+  );
+  if (r.view === 'settings') {
+    await renderSettings();
+  } else if (r.view === 'channels') {
+    await renderChannels(data.videos, data.order);
+  } else if (r.view === 'channel') {
+    await renderChannel(r.key, data.videos, data.order);
+  } else if (r.view === 'discover') {
+    await renderDiscover(data.videos, data.order);
+  } else {
+    renderHistory(data.videos, data.order);
+  }
 }
 
 function renderHistory(videos: Record<string, StoredVideo>, order: string[]): void {
@@ -351,15 +531,28 @@ function renderHistory(videos: Record<string, StoredVideo>, order: string[]): vo
   const summary = el('p', { className: 'summary', textContent: `${list.length} of ${order.length} videos.` });
 
   if (!order.length) {
-    main.replaceChildren(el('p', { className: 'empty', textContent: 'No history yet. Press “Sync” while signed in to YouTube in this Firefox.' }));
+    main.replaceChildren(
+      el('p', {
+        className: 'empty',
+        textContent: 'No history yet. Press “Sync” while signed in to YouTube in this Firefox.',
+      }),
+    );
     return;
   }
 
-  main.replaceChildren(summary, ...datedList(list, !!q, { history: true }), ...(list.length ? [] : [el('p', { className: 'empty', textContent: 'Nothing matches.' })]));
+  main.replaceChildren(
+    summary,
+    ...datedList(list, !!q, { history: true }),
+    ...(list.length ? [] : [el('p', { className: 'empty', textContent: 'Nothing matches.' })]),
+  );
 }
 
 /** A list grouped under day headings (unless searching), with a Show more button. */
-function datedList(list: StoredVideo[], flat: boolean, opts: { showChannel?: boolean; history?: boolean } = {}): Node[] {
+function datedList(
+  list: StoredVideo[],
+  flat: boolean,
+  opts: { showChannel?: boolean; history?: boolean } = {},
+): Node[] {
   const q = flat;
   const ol = el('ol');
   let lastDay: string | undefined;
@@ -391,18 +584,24 @@ async function updateTags(change: (t: TagState) => TagState): Promise<void> {
 /** Makes `target` accept drops of `type`, highlighting while something hovers over it. */
 function dropTarget(target: HTMLElement, type: string, onDrop: (value: string) => void): void {
   target.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer?.types.includes(type)) return;
+    if (!e.dataTransfer?.types.includes(type)) {
+      return;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     target.classList.add('drop');
   });
   target.addEventListener('dragleave', (e) => {
-    if (!target.contains(e.relatedTarget as Node)) target.classList.remove('drop');
+    if (!target.contains(e.relatedTarget as Node)) {
+      target.classList.remove('drop');
+    }
   });
   target.addEventListener('drop', (e) => {
     target.classList.remove('drop');
     const value = e.dataTransfer?.getData(type);
-    if (!value) return;
+    if (!value) {
+      return;
+    }
     e.preventDefault();
     onDrop(value);
   });
@@ -413,7 +612,9 @@ function dragSource(source: HTMLElement, type: string, value: string): void {
   source.addEventListener('dragstart', (e) => {
     e.dataTransfer?.setData(type, value);
     e.dataTransfer?.setData('text/plain', value);
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'copy';
+    }
     document.body.classList.add(type === TAG_TYPE ? 'dragging-tag' : 'dragging-channel');
   });
   source.addEventListener('dragend', () => document.body.classList.remove('dragging-tag', 'dragging-channel'));
@@ -435,7 +636,12 @@ function channelTagChip(channel: string, tag: string): HTMLElement {
  * suggestions, Enter or a click picks one, and Enter on text that isn't a tag yet
  * creates it. Escape closes the list.
  */
-function tagPicker(all: string[], exclude: string[], onPick: (tag: string) => void, placeholder = 'Add a tag…'): HTMLElement {
+function tagPicker(
+  all: string[],
+  exclude: string[],
+  onPick: (tag: string) => void,
+  placeholder = 'Add a tag…',
+): HTMLElement {
   const wrap = el('div', { className: 'picker' });
   const input = el('input', { type: 'text', placeholder, maxLength: 60, autocomplete: 'off' });
   const list = el('ul', { className: 'suggest', hidden: true });
@@ -447,16 +653,21 @@ function tagPicker(all: string[], exclude: string[], onPick: (tag: string) => vo
     const found = suggestTags(all, typed, exclude);
     const exact = all.some((t) => t.toLowerCase() === typed.toLowerCase());
     options = found.map((tag) => ({ tag, create: false }));
-    if (typed && !exact) options.push({ tag: typed, create: true });
+    if (typed && !exact) {
+      options.push({ tag: typed, create: true });
+    }
     active = Math.min(active, Math.max(0, options.length - 1));
     list.replaceChildren(
       ...options.map((o, i) => {
         const li = el('li', { className: i === active ? 'active' : '' });
-        if (o.create) li.append('Create “', el('b', { textContent: o.tag }), '”');
-        else {
+        if (o.create) {
+          li.append('Create “', el('b', { textContent: o.tag }), '”');
+        } else {
           const g = o.tag.includes('/') ? o.tag.slice(0, o.tag.indexOf('/')) : '';
           li.append(tagLabel(o.tag));
-          if (g) li.append(el('span', { className: 'group', textContent: g }));
+          if (g) {
+            li.append(el('span', { className: 'group', textContent: g }));
+          }
         }
         li.addEventListener('mousedown', (e) => {
           e.preventDefault();
@@ -469,7 +680,9 @@ function tagPicker(all: string[], exclude: string[], onPick: (tag: string) => vo
   };
   const pick = (i: number) => {
     const o = options[i];
-    if (!o) return;
+    if (!o) {
+      return;
+    }
     input.value = '';
     onPick(o.tag);
   };
@@ -497,8 +710,11 @@ function tagPicker(all: string[], exclude: string[], onPick: (tag: string) => vo
 }
 
 async function toggleGroup(key: string): Promise<void> {
-  if (collapsedGroups.has(key)) collapsedGroups.delete(key);
-  else collapsedGroups.add(key);
+  if (collapsedGroups.has(key)) {
+    collapsedGroups.delete(key);
+  } else {
+    collapsedGroups.add(key);
+  }
   await browser.storage.local.set({ collapsedTagGroups: [...collapsedGroups] });
   await render();
 }
@@ -512,25 +728,38 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
   const counts = tagCounts(tags);
   const side = el('aside', { className: 'tag-side' });
 
-  const find = el('input', { className: 'tag-find', type: 'search', placeholder: 'Find a tag', value: tagQuery, autocomplete: 'off' });
+  const find = el('input', {
+    className: 'tag-find',
+    type: 'search',
+    placeholder: 'Find a tag',
+    value: tagQuery,
+    autocomplete: 'off',
+  });
   const help = el('p', { className: 'tag-help' });
   find.addEventListener('input', () => {
     tagQuery = find.value;
     applyQuery();
   });
   find.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || !find.value.trim()) return;
+    if (e.key !== 'Enter' || !find.value.trim()) {
+      return;
+    }
     // Enter filters by the exact match, or else the first tag shown.
     const typed = find.value.trim().toLowerCase();
     const match = tags.tags.find((t) => t.toLowerCase() === typed) ?? rows.find((r) => !r.row.hidden)?.tag;
-    if (match) toggleFilter(match, e.shiftKey);
+    if (match) {
+      toggleFilter(match, e.shiftKey);
+    }
   });
   side.append(find, help);
 
   // Clicking a tag switches the filter to it; Shift-click adds it to the filter. × takes one out.
   const toggleFilter = (tag: string, add = false) => {
-    if (tag === UNTAGGED || !add) tagFilters = [tag];
-    else if (!tagFilters.includes(tag)) tagFilters = [...tagFilters.filter((t) => t !== UNTAGGED), tag];
+    if (tag === UNTAGGED || !add) {
+      tagFilters = [tag];
+    } else if (!tagFilters.includes(tag)) {
+      tagFilters = [...tagFilters.filter((t) => t !== UNTAGGED), tag];
+    }
     void render();
   };
   const unfilter = (tag: string) => {
@@ -540,12 +769,22 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
 
   const tagged = Object.keys(tags.channelTags).length;
   const special = el('div', { className: 'tag-special' });
-  const allBtn = el('button', { className: `tag-row${tagFilters.length ? '' : ' on'}` }, el('span', { textContent: 'All channels' }), el('span', { className: 'count', textContent: String(totalChannels) }));
+  const allBtn = el(
+    'button',
+    { className: `tag-row${tagFilters.length ? '' : ' on'}` },
+    el('span', { textContent: 'All channels' }),
+    el('span', { className: 'count', textContent: String(totalChannels) }),
+  );
   allBtn.addEventListener('click', () => {
     tagFilters = [];
     void render();
   });
-  const untaggedBtn = el('button', { className: `tag-row${tagFilters.includes(UNTAGGED) ? ' on' : ''}` }, el('span', { textContent: 'Untagged' }), el('span', { className: 'count', textContent: String(Math.max(0, totalChannels - tagged)) }));
+  const untaggedBtn = el(
+    'button',
+    { className: `tag-row${tagFilters.includes(UNTAGGED) ? ' on' : ''}` },
+    el('span', { textContent: 'Untagged' }),
+    el('span', { className: 'count', textContent: String(Math.max(0, totalChannels - tagged)) }),
+  );
   untaggedBtn.addEventListener('click', () => toggleFilter(UNTAGGED));
   if (tagFilters.includes(UNTAGGED)) {
     const x = el('span', { className: 'chip-x', title: 'Show all channels', textContent: '×' });
@@ -571,7 +810,15 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
       x.addEventListener('click', () => unfilter(t));
       return el('span', { className: 'chip on', title: t }, tagLabel(t), x);
     });
-    side.append(el('div', { className: 'tag-active' }, el('span', { textContent: active.length > 1 ? 'Channels with all of:' : 'Channels with:' }), ...chips, ...(active.length > 1 ? [clear] : [])));
+    side.append(
+      el(
+        'div',
+        { className: 'tag-active' },
+        el('span', { textContent: active.length > 1 ? 'Channels with all of:' : 'Channels with:' }),
+        ...chips,
+        ...(active.length > 1 ? [clear] : []),
+      ),
+    );
   }
 
   const rows: { row: HTMLElement; tag: string; section: HTMLElement }[] = [];
@@ -592,7 +839,13 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
     for (const { tag, label } of group.tags) {
       const n = counts.get(tag) ?? 0;
       const selected = tagFilters.includes(tag);
-      const row = el('div', { className: `tag-row tag${selected ? ' on' : ''}`, title: `${tag}. Click to show its channels, Shift-click to add it to the filter, drag onto a channel to tag it.` },
+      const row = el(
+        'div',
+        {
+          className: `tag-row tag${selected ? ' on' : ''}`,
+          title: `${tag}. Click to show its channels, ` +
+            `Shift-click to add it to the filter, drag onto a channel to tag it.`,
+        },
         el('span', { className: 'label', textContent: label }),
         el('span', { className: 'plus', textContent: '+' }),
         el('span', { className: 'count', textContent: String(n) }));
@@ -621,7 +874,9 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
     for (const { row, tag, section } of rows) {
       const show = !q || tag.toLowerCase().includes(q);
       row.hidden = !show;
-      if (show) visible.add(section);
+      if (show) {
+        visible.add(section);
+      }
     }
     for (const sec of side.querySelectorAll<HTMLElement>('.tag-group')) {
       sec.hidden = !!q && !visible.has(sec);
@@ -629,10 +884,12 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
     }
     const anyShown = rows.some((r) => !r.row.hidden);
     help.textContent = !tags.tags.length
-      ? 'No tags yet. Add one with + on a channel card or on a channel page. Use “Group/Tag”, like “Topic/Science”, to put tags in groups.'
+      ? 'No tags yet. Add one with + on a channel card or on a channel page. ' +
+        'Use “Group/Tag”, like “Topic/Science”, to put tags in groups.'
       : q && !anyShown
         ? 'No tag matches. Add new tags with + on a channel.'
-        : 'Click a tag to show its channels. Shift-click to add more tags (channels with all of them), × to remove one. Drag a tag onto a channel to tag it.';
+        : 'Click a tag to show its channels. Shift-click to add more tags (channels with all of them), ' +
+          '× to remove one. Drag a tag onto a channel to tag it.';
   };
   applyQuery();
   return side;
@@ -641,11 +898,21 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
 function timeAgo(ms: number): string {
   const mins = Math.max(0, Math.round((Date.now() - ms) / 60_000));
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-  if (mins < 60) return rtf.format(-mins, 'minute');
-  if (mins < 48 * 60) return rtf.format(-Math.round(mins / 60), 'hour');
-  if (mins < 14 * 1440) return rtf.format(-Math.round(mins / 1440), 'day');
-  if (mins < 60 * 1440) return rtf.format(-Math.round(mins / 10080), 'week');
-  if (mins < 365 * 1440) return rtf.format(-Math.round(mins / 43200), 'month');
+  if (mins < 60) {
+    return rtf.format(-mins, 'minute');
+  }
+  if (mins < 48 * 60) {
+    return rtf.format(-Math.round(mins / 60), 'hour');
+  }
+  if (mins < 14 * 1440) {
+    return rtf.format(-Math.round(mins / 1440), 'day');
+  }
+  if (mins < 60 * 1440) {
+    return rtf.format(-Math.round(mins / 10080), 'week');
+  }
+  if (mins < 365 * 1440) {
+    return rtf.format(-Math.round(mins / 43200), 'month');
+  }
   return rtf.format(-Math.round(mins / 525600), 'year');
 }
 
@@ -661,58 +928,76 @@ interface ChannelCard {
 }
 
 /** Your subscriptions, with new-upload counts from the subscriptions feed, latest upload first. */
-async function subscriptionCards(videos: Record<string, StoredVideo>, order: string[]): Promise<ChannelCard[] | undefined> {
+async function subscriptionCards(
+  videos: Record<string, StoredVideo>,
+  order: string[],
+): Promise<ChannelCard[] | undefined> {
   const got = await browser.storage.local.get(['subscriptions', 'subsFeed', 'channelSeenAt']);
   const subs = got.subscriptions as Subscriptions | undefined;
-  if (!subs?.channels.length) return undefined;
+  if (!subs?.channels.length) {
+    return undefined;
+  }
   const feed = (got.subsFeed as SubsFeed | undefined)?.items ?? [];
   const seenAt = (got.channelSeenAt as Record<string, number> | undefined) ?? {};
   const watchedBy = new Map(summarizeChannels(videos, order).map((c) => [c.key, c.watched]));
   const cacheKeys = subs.channels.map((c) => `channel:${c.channelId}`);
   const caches = await browser.storage.local.get(cacheKeys);
 
-  return subs.channels
-    .map((c) => {
-      const mine = feed.filter((f) => f.channelId === c.channelId);
-      const latest = mine.find((f) => f.publishedAt) ?? mine[0];
-      let lastUploadAt = latest?.publishedAt;
-      let lastUploadTitle = latest?.title;
-      const cache = caches[`channel:${c.channelId}`] as ChannelUploads | undefined;
-      const cached = cache?.items[0] ? agoToTime(cache.items[0].publishedText, cache.fetchedAt) : undefined;
-      if (cached && (!lastUploadAt || cached > lastUploadAt)) {
-        lastUploadAt = cached;
-        lastUploadTitle = cache!.items[0].title;
-      }
-      const cachedPct = new Map((cache?.items ?? []).map((i) => [i.videoId, i.progressPercent]));
-      const newCount = mine.filter((f) => !isSeen(f.videoId, videos, Math.max(f.progressPercent ?? -1, cachedPct.get(f.videoId) ?? -1)) && f.firstSeenAt > (seenAt[c.channelId] ?? 0)).length;
-      return {
-        key: c.channelId,
-        name: c.name,
-        images: latest ? thumbSources(latest.thumbnail, latest.videoId) : thumbSources(c.thumbnail, undefined),
-        watched: watchedBy.get(c.channelId) ?? 0,
-        newCount,
-        lastUploadAt,
-        lastUploadTitle,
-      };
-    })
-    ;
+  return subs.channels.map((c) => {
+    const mine = feed.filter((f) => f.channelId === c.channelId);
+    const latest = mine.find((f) => f.publishedAt) ?? mine[0];
+    let lastUploadAt = latest?.publishedAt;
+    let lastUploadTitle = latest?.title;
+    const cache = caches[`channel:${c.channelId}`] as ChannelUploads | undefined;
+    const cached = cache?.items[0] ? agoToTime(cache.items[0].publishedText, cache.fetchedAt) : undefined;
+    if (cached && (!lastUploadAt || cached > lastUploadAt)) {
+      lastUploadAt = cached;
+      lastUploadTitle = cache!.items[0].title;
+    }
+    const cachedPct = new Map((cache?.items ?? []).map((i) => [i.videoId, i.progressPercent]));
+    const newCount = mine.filter(
+      (f) =>
+        !isSeen(f.videoId, videos, Math.max(f.progressPercent ?? -1, cachedPct.get(f.videoId) ?? -1)) &&
+        f.firstSeenAt > (seenAt[c.channelId] ?? 0),
+    ).length;
+    return {
+      key: c.channelId,
+      name: c.name,
+      images: latest ? thumbSources(latest.thumbnail, latest.videoId) : thumbSources(c.thumbnail, undefined),
+      watched: watchedBy.get(c.channelId) ?? 0,
+      newCount,
+      lastUploadAt,
+      lastUploadTitle,
+    };
+  });
 }
 
 async function renderChannels(videos: Record<string, StoredVideo>, order: string[]): Promise<void> {
   const q = search.value.trim().toLowerCase();
   const tags = await loadTags();
-  collapsedGroups = new Set(((await browser.storage.local.get('collapsedTagGroups')).collapsedTagGroups as string[] | undefined) ?? []);
+  collapsedGroups = new Set(
+    ((await browser.storage.local.get('collapsedTagGroups')).collapsedTagGroups as string[] | undefined) ?? [],
+  );
   const all = await subscriptionCards(videos, order);
   if (!all) {
-    main.replaceChildren(el('p', { className: 'empty', textContent: 'Press “Sync” to load the channels you subscribe to.' }));
+    main.replaceChildren(
+      el('p', { className: 'empty', textContent: 'Press “Sync” to load the channels you subscribe to.' }),
+    );
     return;
   }
   const channels = sortChannels(all)
     .filter((c) => !onlyNew || c.newCount > 0)
-    .filter((c) => !q || c.name.toLowerCase().includes(q) || (tags.channelTags[c.key] ?? []).some((t) => t.toLowerCase().includes(q)))
+    .filter(
+      (c) =>
+        !q ||
+        c.name.toLowerCase().includes(q) ||
+        (tags.channelTags[c.key] ?? []).some((t) => t.toLowerCase().includes(q)),
+    )
     .filter((c) => {
       const mine = tags.channelTags[c.key] ?? [];
-      if (tagFilters.includes(UNTAGGED)) return !mine.length;
+      if (tagFilters.includes(UNTAGGED)) {
+        return !mine.length;
+      }
       return tagFilters.every((t) => mine.includes(t));
     });
   const grid = el('div', { className: 'channels' });
@@ -720,8 +1005,12 @@ async function renderChannels(videos: Record<string, StoredVideo>, order: string
     const img = el('img', { loading: 'lazy', alt: '', draggable: false });
     loadThumb(img, c.images);
     const name = el('div', { className: 'name', textContent: c.name });
-    if (c.newCount) name.append(el('span', { className: 'badge', textContent: `${c.newCount} new` }));
-    if (nebula.channels[c.key]) name.append(nebulaBadge('This channel is on Nebula'));
+    if (c.newCount) {
+      name.append(el('span', { className: 'badge', textContent: `${c.newCount} new` }));
+    }
+    if (nebula.channels[c.key]) {
+      name.append(nebulaBadge('This channel is on Nebula'));
+    }
     const link = el('a', { href: channelHref(c.key), draggable: false }, img, name);
     const metaText = [
       c.lastUploadAt ? `Last upload ${timeAgo(c.lastUploadAt)}` : 'No recent uploads seen',
@@ -737,36 +1026,61 @@ async function renderChannels(videos: Record<string, StoredVideo>, order: string
       (picker.querySelector('input') as HTMLInputElement).focus();
     });
     chips.append(plus);
-    const card = el('div', { className: c.newCount ? 'channel has-new' : 'channel', title: 'Drag onto a tag to tag this channel' }, link, starWidget(c.key), meta, chips);
+    const card = el(
+      'div',
+      { className: c.newCount ? 'channel has-new' : 'channel', title: 'Drag onto a tag to tag this channel' },
+      link,
+      starWidget(c.key),
+      meta,
+      chips,
+    );
     dragSource(card, CHANNEL_TYPE, c.key);
     dropTarget(card, TAG_TYPE, (tag) => void updateTags((t) => tagChannel(t, c.key, tag)));
     grid.append(card);
   }
   const withNew = all.filter((c) => c.newCount).length;
   const sortSel = el('select', { className: 'sort' });
-  for (const [value, label] of Object.entries(SORT_LABELS)) sortSel.append(el('option', { value, textContent: label, selected: value === channelSort }));
-  sortSel.addEventListener('change', async () => {
+  for (const [value, label] of Object.entries(SORT_LABELS)) {
+    sortSel.append(el('option', { value, textContent: label, selected: value === channelSort }));
+  }
+  sortSel.addEventListener('change', () => {
     channelSort = sortSel.value as ChannelSort;
-    await browser.storage.local.set({ channelSort });
-    await render();
+    void saveAndRender({ channelSort });
   });
   const onlyNewInput = el('input', { type: 'checkbox', checked: onlyNew });
-  onlyNewInput.addEventListener('change', async () => {
+  onlyNewInput.addEventListener('change', () => {
     onlyNew = onlyNewInput.checked;
-    await browser.storage.local.set({ channelOnlyNew: onlyNew });
-    await render();
+    void saveAndRender({ channelOnlyNew: onlyNew });
   });
   const onlyNewBox = el('label', { className: 'sort-label' }, onlyNewInput, ' Only with new uploads');
-  const shownText = channels.length === all.length ? `${all.length} subscribed channels` : `${channels.length} of ${all.length} subscribed channels`;
+  const shownText =
+    channels.length === all.length
+      ? `${all.length} subscribed channels`
+      : `${channels.length} of ${all.length} subscribed channels`;
   main.replaceChildren(
     el('div', { className: 'channels-layout' },
       tagSidebar(tags, all.length),
       el('section', {},
         el('div', { className: 'summary-row' },
           el('p', { className: 'summary', textContent: `${shownText}, ${withNew} with new uploads.` }),
-          el('div', { className: 'view-opts' }, onlyNewBox, el('label', { className: 'sort-label' }, 'Sort by ', sortSel))),
+          el(
+            'div',
+            { className: 'view-opts' },
+            onlyNewBox,
+            el('label', { className: 'sort-label' }, 'Sort by ', sortSel),
+          ),
+        ),
         grid,
-        ...(channels.length ? [] : [el('p', { className: 'empty', textContent: onlyNew && !withNew ? 'No channels have new uploads right now.' : 'No channels match.' })]))),
+        ...(channels.length
+          ? []
+          : [
+              el('p', {
+                className: 'empty',
+                textContent: onlyNew && !withNew ? 'No channels have new uploads right now.' : 'No channels match.',
+              }),
+            ]),
+      ),
+    ),
   );
 }
 
@@ -776,27 +1090,41 @@ async function renderChannels(videos: Record<string, StoredVideo>, order: string
 function channelTagEditor(channel: string, tags: TagState): HTMLElement {
   const mine = tags.channelTags[channel] ?? [];
   const row = el('div', { className: 'tag-editor' }, el('span', { className: 'label', textContent: 'Tags' }));
-  for (const t of mine) row.append(channelTagChip(channel, t));
-  const picker = tagPicker(tags.tags, mine, (tag) =>
-    void updateTags((s) => tagChannel(s, channel, tag)).then(() => (document.querySelector('.tag-editor .picker input') as HTMLInputElement | null)?.focus()));
+  for (const t of mine) {
+    row.append(channelTagChip(channel, t));
+  }
+  const add = async (tag: string) => {
+    await updateTags((s) => tagChannel(s, channel, tag));
+    document.querySelector<HTMLInputElement>('.tag-editor .picker input')?.focus();
+  };
+  const picker = tagPicker(tags.tags, mine, (tag) => void add(tag));
   row.append(picker);
   return row;
 }
 
 /** The channel's UC id: from the key, or from another video by the same channel name. */
 function resolveChannelId(key: string, videos: Record<string, StoredVideo>): string | undefined {
-  if (key.startsWith('UC')) return key;
+  if (key.startsWith('UC')) {
+    return key;
+  }
   const name = key.replace(/^name:/, '');
   return Object.values(videos).find((v) => v.channelName === name && v.channelId)?.channelId;
 }
 
 async function loadUploads(channelId: string, continuation?: string): Promise<void> {
-  if (channelLoading.has(channelId)) return;
+  if (channelLoading.has(channelId)) {
+    return;
+  }
   channelLoading.add(channelId);
   channelFailed.add(channelId);
   status.textContent = continuation ? 'Loading older uploads…' : 'Loading this channel’s uploads from YouTube…';
   try {
-    await browser.runtime.sendMessage({ type: 'fetchChannel', channelId, continuation, pages: continuation ? 5 : 4 } satisfies Message);
+    await browser.runtime.sendMessage({
+      type: 'fetchChannel',
+      channelId,
+      continuation,
+      pages: continuation ? 5 : 4,
+    } satisfies Message);
     status.textContent = '';
   } catch (e) {
     status.textContent = `Could not load the channel: ${e instanceof Error ? e.message : String(e)}`;
@@ -811,17 +1139,32 @@ async function renderChannel(key: string, videos: Record<string, StoredVideo>, o
   const channelId = resolveChannelId(key, videos);
   const fromHistory = order
     .map((id) => videos[id])
-    .filter((v): v is StoredVideo => !!v && (channelKey(v) === key || (!!channelId && (v.channelId ?? idByName.get(v.channelName ?? '')) === channelId) || `name:${v.channelName}` === key));
+    .filter(
+      (v): v is StoredVideo =>
+        !!v &&
+        (channelKey(v) === key ||
+          (!!channelId && (v.channelId ?? idByName.get(v.channelName ?? '')) === channelId) ||
+          `name:${v.channelName}` === key),
+    );
   const cacheKey = `channel:${channelId}`;
-  const uploads = channelId ? ((await browser.storage.local.get(cacheKey))[cacheKey] as ChannelUploads | undefined) : undefined;
+  const uploads = channelId
+    ? ((await browser.storage.local.get(cacheKey))[cacheKey] as ChannelUploads | undefined)
+    : undefined;
   const name = uploads?.channelName ?? fromHistory[0]?.channelName ?? key.replace(/^name:/, '');
 
-  if (channelId && !channelLoading.has(channelId) && !channelFailed.has(channelId) && (!uploads || uploads.v !== 2 || Date.now() - uploads.fetchedAt > CHANNEL_CACHE_MS)) {
+  if (
+    channelId &&
+    !channelLoading.has(channelId) &&
+    !channelFailed.has(channelId) &&
+    (!uploads || uploads.v !== 2 || Date.now() - uploads.fetchedAt > CHANNEL_CACHE_MS)
+  ) {
     void loadUploads(channelId);
   }
 
   const feedItems = channelId
-    ? (((await browser.storage.local.get('subsFeed')).subsFeed as SubsFeed | undefined)?.items ?? []).filter((f) => f.channelId === channelId)
+    ? (((await browser.storage.local.get('subsFeed')).subsFeed as SubsFeed | undefined)?.items ?? []).filter(
+        (f) => f.channelId === channelId,
+      )
     : [];
   const inCache = new Set(uploads?.items.map((i) => i.videoId));
   const items: Video[] = [
@@ -835,10 +1178,22 @@ async function renderChannel(key: string, videos: Record<string, StoredVideo>, o
   const unwatched = items.filter((v) => !isSeen(v.videoId, videos, v.progressPercent));
   const tagState = await loadTags();
   const tagKey = channelId ?? key;
-  const head = el('div', { className: 'channel-head' }, el('h2', { className: 'channel-title', textContent: name }, ...(channelId ? [starWidget(channelId)] : [])));
+  const head = el(
+    'div',
+    { className: 'channel-head' },
+    el('h2', { className: 'channel-title', textContent: name }, ...(channelId ? [starWidget(channelId)] : [])),
+  );
   const links = el('p', { className: 'summary' }, el('a', { href: '#channels', textContent: '← All channels' }));
   if (channelId) {
-    links.append(' · ', el('a', { href: `https://www.youtube.com/channel/${channelId}/videos`, target: '_blank', rel: 'noreferrer', textContent: 'Open on YouTube' }));
+    links.append(
+      ' · ',
+      el('a', {
+        href: `https://www.youtube.com/channel/${channelId}/videos`,
+        target: '_blank',
+        rel: 'noreferrer',
+        textContent: 'Open on YouTube',
+      }),
+    );
     const refresh = el('a', { href: '#', textContent: 'Refresh uploads' });
     refresh.addEventListener('click', (e) => {
       e.preventDefault();
@@ -846,12 +1201,20 @@ async function renderChannel(key: string, videos: Record<string, StoredVideo>, o
     });
     links.append(' · ', refresh);
   }
-  if (uploads) links.append(` · ${items.length} uploads loaded, ${unwatched.length} not watched, ${fromHistory.length} in your history`);
+  if (uploads) {
+    links.append(
+      ` · ${items.length} uploads loaded, ${unwatched.length} not watched, ${fromHistory.length} in your history`,
+    );
+  }
 
   const nebulaRow = await nebulaLine(channelId ?? key, items);
 
   const tabs = el('div', { className: 'seg' });
-  for (const [mode, label] of [['unwatched', `Not watched (${unwatched.length})`], ['all', `All uploads (${items.length})`], ['history', `Your history (${fromHistory.length})`]] as const) {
+  for (const [mode, label] of [
+    ['unwatched', `Not watched (${unwatched.length})`],
+    ['all', `All uploads (${items.length})`],
+    ['history', `Your history (${fromHistory.length})`],
+  ] as const) {
     const b = el('button', { className: mode === channelMode ? 'seg-on' : 'secondary', textContent: label });
     b.addEventListener('click', () => {
       channelMode = mode;
@@ -864,29 +1227,59 @@ async function renderChannel(key: string, videos: Record<string, StoredVideo>, o
 
   const body: Node[] = [];
   if (channelMode === 'history') {
-    body.push(...datedList(fromHistory.filter((v) => matchesQuery(v as StoredVideo, q)), !!q, { showChannel: false, history: true }));
+    body.push(...datedList(fromHistory.filter((v) => matchesQuery(v, q)), !!q, { showChannel: false, history: true }));
   } else if (!channelId) {
-    body.push(el('p', { className: 'empty', textContent: 'YouTube didn’t give this channel’s id in your history, so its uploads can’t be loaded yet.' }));
+    body.push(
+      el('p', {
+        className: 'empty',
+        textContent: 'YouTube didn’t give this channel’s id in your history, so its uploads can’t be loaded yet.',
+      }),
+    );
   } else if (!uploads && !items.length) {
-    body.push(el('p', { className: 'empty', textContent: channelLoading.has(channelId) ? 'Loading uploads…' : 'No uploads loaded. Press “Refresh uploads” to try again.' }));
+    body.push(
+      el('p', {
+        className: 'empty',
+        textContent: channelLoading.has(channelId)
+          ? 'Loading uploads…'
+          : 'No uploads loaded. Press “Refresh uploads” to try again.',
+      }),
+    );
   } else {
     const list = (channelMode === 'unwatched' ? unwatched : items).filter((v) => matchesQuery(v as StoredVideo, q));
     const ol = el('ol');
     for (const v of list) {
-      const row = { ...v, channelName: v.channelName ?? name, progressPercent: progressOf(v.videoId, videos, v.progressPercent) };
-      ol.append(videoRow(row, { watched: isSeen(v.videoId, videos, v.progressPercent), showChannel: false, markable: true }));
+      const row = {
+        ...v,
+        channelName: v.channelName ?? name,
+        progressPercent: progressOf(v.videoId, videos, v.progressPercent),
+      };
+      ol.append(
+        videoRow(row, { watched: isSeen(v.videoId, videos, v.progressPercent), showChannel: false, markable: true }),
+      );
     }
     if (channelMode === 'unwatched' && list.length > 1) {
       const all = el('button', { className: 'secondary', textContent: `Mark all ${list.length} as watched` });
       all.addEventListener('click', () => {
-        if (confirm(`Mark all ${list.length} videos in this list as watched? You can unmark them under All uploads.`)) void setMarked(list.map((v) => v.videoId), true);
+        if (confirm(`Mark all ${list.length} videos in this list as watched? You can unmark them under All uploads.`)) {
+          void setMarked(list.map((v) => v.videoId), true);
+        }
       });
       body.push(el('div', { className: 'mark-all' }, all));
     }
     body.push(ol);
-    if (!list.length) body.push(el('p', { className: 'empty', textContent: channelMode === 'unwatched' ? 'You’ve seen everything loaded so far.' : 'Nothing matches.' }));
+    if (!list.length) {
+      body.push(
+        el('p', {
+          className: 'empty',
+          textContent: channelMode === 'unwatched' ? 'You’ve seen everything loaded so far.' : 'Nothing matches.',
+        }),
+      );
+    }
     if (uploads?.continuation) {
-      const older = el('button', { className: 'secondary more', textContent: channelLoading.has(channelId) ? 'Loading…' : 'Load older uploads' });
+      const older = el('button', {
+        className: 'secondary more',
+        textContent: channelLoading.has(channelId) ? 'Loading…' : 'Load older uploads',
+      });
       older.disabled = channelLoading.has(channelId);
       older.addEventListener('click', () => void loadUploads(channelId, uploads.continuation));
       body.push(older);
@@ -899,7 +1292,9 @@ async function renderChannel(key: string, videos: Record<string, StoredVideo>, o
 async function nebulaLine(key: string, items: Video[]): Promise<HTMLElement | undefined> {
   const got = await browser.storage.local.get(['nebula', 'nebulaOverrides']);
   const all = (got.nebula as NebulaDirectory | undefined)?.channels;
-  if (!all?.length) return undefined;
+  if (!all?.length) {
+    return undefined;
+  }
   const overrides = (got.nebulaOverrides as NebulaOverrides | undefined) ?? {};
   const setMatch = async (slug: string | null) => {
     status.textContent = slug ? 'Looking for this channel’s clips on Nebula…' : '';
@@ -915,15 +1310,29 @@ async function nebulaLine(key: string, items: Video[]): Promise<HTMLElement | un
       e.preventDefault();
       void setMatch(null);
     });
-    line.append('On Nebula as ', el('a', { href: nebulaChannelUrl(slug), target: '_blank', rel: 'noreferrer', textContent: all.find((c) => c.slug === slug)?.title ?? slug }),
-      items.length ? `, with ${n} of these ${items.length} uploads found there · ` : ' · ', wrong);
+    line.append(
+      'On Nebula as ',
+      el('a', {
+        href: nebulaChannelUrl(slug),
+        target: '_blank',
+        rel: 'noreferrer',
+        textContent: all.find((c) => c.slug === slug)?.title ?? slug,
+      }),
+      items.length ? `, with ${n} of these ${items.length} uploads found there · ` : ' · ',
+      wrong,
+    );
     return line;
   }
   const pick = el('a', { href: '#', textContent: 'Set its Nebula channel' });
   pick.addEventListener('click', (e) => {
     e.preventDefault();
     const list = el('datalist', { id: 'nebulaChannels' }, ...all.map((c) => el('option', { value: c.title })));
-    const input = el('input', { type: 'text', className: 'tag-find nebula-pick', placeholder: 'Nebula channel name', autocomplete: 'off' });
+    const input = el('input', {
+      type: 'text',
+      className: 'tag-find nebula-pick',
+      placeholder: 'Nebula channel name',
+      autocomplete: 'off',
+    });
     input.setAttribute('list', 'nebulaChannels');
     input.addEventListener('change', () => {
       const hit = all.find((c) => c.title.toLowerCase() === input.value.trim().toLowerCase());
@@ -963,11 +1372,10 @@ function sortSuggestions<T>(list: T[], get: (x: T) => { publishedAt?: number; vi
 
 function discoverSortSelect(): HTMLElement {
   const sel = el('select', { className: 'sort' });
-  for (const [value, label] of Object.entries(DISCOVER_SORTS)) sel.append(el('option', { value, textContent: label, selected: value === discoverSort }));
-  sel.addEventListener('change', async () => {
-    await browser.storage.local.set({ discoverSort: sel.value });
-    await render();
-  });
+  for (const [value, label] of Object.entries(DISCOVER_SORTS)) {
+    sel.append(el('option', { value, textContent: label, selected: value === discoverSort }));
+  }
+  sel.addEventListener('change', () => void saveAndRender({ discoverSort: sel.value }));
   return el('label', { className: 'sort-label' }, 'Sort by ', sel);
 }
 const DISCOVER_LIMIT = 100;
@@ -993,7 +1401,9 @@ async function renderDiscover(videos: Record<string, StoredVideo>, order: string
   const subNames = new Set(subs.map((c) => c.name));
   // Suggestions don't always carry the channel id, so fall back to the name. Unknown until subscriptions are synced.
   const isSubscribed = (v: { channelId?: string; channelName?: string }): boolean | undefined =>
-    !subs.length ? undefined : (!!v.channelId && subIds.has(v.channelId)) || (!!v.channelName && subNames.has(v.channelName));
+    !subs.length
+      ? undefined
+      : (!!v.channelId && subIds.has(v.channelId)) || (!!v.channelName && subNames.has(v.channelName));
   // Clips you marked Not interested don't count as signals for what you like.
   const signals = Object.fromEntries(Object.entries(videos).filter(([id]) => !notInterested[id]));
   const liked = (likes?.order ?? []).map((id) => likes!.videos[id]).filter((v) => v && !notInterested[v.videoId]);
@@ -1001,15 +1411,20 @@ async function renderDiscover(videos: Record<string, StoredVideo>, order: string
   const seen = (v: { videoId: string; progressPercent?: number }) => isSeen(v.videoId, videos, v.progressPercent);
 
   const tabs = el('div', { className: 'seg' });
-  for (const [tab, label] of [['hits', 'Missed hits from your channels'], ['related', 'Like what you liked or finished']] as const) {
+  for (const [tab, label] of [
+    ['hits', 'Missed hits from your channels'],
+    ['related', 'Like what you liked or finished'],
+  ] as const) {
     const b = el('button', { className: tab === discoverTab ? 'seg-on' : 'secondary', textContent: label });
-    b.addEventListener('click', async () => {
-      await browser.storage.local.set({ discoverTab: tab });
-      await render();
-    });
+    b.addEventListener('click', () => void saveAndRender({ discoverTab: tab }));
     tabs.append(b);
   }
-  const head = el('div', { className: 'channel-head' }, el('h2', { className: 'channel-title', textContent: 'Discover' }), tabs);
+  const head = el(
+    'div',
+    { className: 'channel-head' },
+    el('h2', { className: 'channel-title', textContent: 'Discover' }),
+    tabs,
+  );
   const body: Node[] = [];
 
   if (discoverTab === 'hits') {
@@ -1017,94 +1432,223 @@ async function renderDiscover(videos: Record<string, StoredVideo>, order: string
     const feed = (got.subsFeed as SubsFeed | undefined)?.items ?? [];
     const byChannel = new Map<string, { key: string; name?: string; uploads: Upload[]; fetchedAt?: number }>();
     for (const [k, val] of Object.entries(got)) {
-      if (!k.startsWith('channel:')) continue;
+      if (!k.startsWith('channel:')) {
+        continue;
+      }
       const c = val as ChannelUploads;
       byChannel.set(c.channelId, {
         key: c.channelId,
         name: c.channelName,
         fetchedAt: c.fetchedAt,
-        uploads: c.items.map((i) => ({ ...i, channelId: i.channelId ?? c.channelId, channelName: i.channelName ?? c.channelName, publishedAt: agoToTime(i.publishedText, c.fetchedAt) })),
+        uploads: c.items.map((i) => ({
+          ...i,
+          channelId: i.channelId ?? c.channelId,
+          channelName: i.channelName ?? c.channelName,
+          publishedAt: agoToTime(i.publishedText, c.fetchedAt),
+        })),
       });
     }
     for (const f of feed) {
-      if (!f.channelId) continue;
+      if (!f.channelId) {
+        continue;
+      }
       const c = byChannel.get(f.channelId) ?? { key: f.channelId, name: f.channelName, uploads: [] };
-      if (!c.uploads.some((u) => u.videoId === f.videoId)) c.uploads.push(f);
+      if (!c.uploads.some((u) => u.videoId === f.videoId)) {
+        c.uploads.push(f);
+      }
       byChannel.set(f.channelId, c);
     }
     // Channels to read: the ones you rated 3+ first, then the ones you watch most. Skip fresh caches.
-    const candidates = new Set<string>([...subs.map((c) => c.channelId), ...Object.keys(ratings).filter((k) => k.startsWith('UC'))]);
+    const candidates = new Set<string>([
+      ...subs.map((c) => c.channelId),
+      ...Object.keys(ratings).filter((k) => k.startsWith('UC')),
+    ]);
     const toScan = [...candidates]
       .filter((id) => (ratings[id] ?? 3) >= 3)
-      .sort((a, b) => (ratings[b] ?? 0) - (ratings[a] ?? 0) || (tastes.get(b)?.watched ?? 0) - (tastes.get(a)?.watched ?? 0))
+      .sort(
+        (a, b) =>
+          (ratings[b] ?? 0) - (ratings[a] ?? 0) || (tastes.get(b)?.watched ?? 0) - (tastes.get(a)?.watched ?? 0),
+      )
       .slice(0, SCAN_MAX_CHANNELS)
       .filter((id) => {
         const c = byChannel.get(id);
         return !c?.fetchedAt || Date.now() - c.fetchedAt > CHANNEL_CACHE_MS;
       });
-    const scan = el('button', { textContent: discoverBusy ? 'Working…' : toScan.length ? `Read uploads of ${toScan.length} channels` : 'All your top channels are up to date' });
+    const scan = el('button', {
+      textContent: discoverBusy
+        ? 'Working…'
+        : toScan.length
+          ? `Read uploads of ${toScan.length} channels`
+          : 'All your top channels are up to date',
+    });
     scan.disabled = discoverBusy || !toScan.length;
     scan.addEventListener('click', () => {
       discoverBusy = true;
       status.textContent = 'Starting…';
-      void browser.runtime.sendMessage({ type: 'scanChannels', channelIds: toScan, pages: SCAN_PAGES } satisfies Message);
+      void browser.runtime.sendMessage({
+        type: 'scanChannels',
+        channelIds: toScan,
+        pages: SCAN_PAGES,
+      } satisfies Message);
       void render();
     });
     const hits = sortSuggestions(
-      missedHits([...byChannel.values()], seen, tastes, Date.now()).filter((h) => matchesQuery(h.video as StoredVideo, q)),
+      missedHits([...byChannel.values()], seen, tastes, Date.now()).filter((h) =>
+        matchesQuery(h.video as StoredVideo, q),
+      ),
       (h) => ({ publishedAt: h.video.publishedAt, views: h.views, score: h.score }),
     );
     body.push(
-      el('p', { className: 'summary', textContent: `Unwatched uploads with at least 1.5× the views their channel usually gets (new uploads are compared with how far a typical video has got at that age). Channels you rated higher, and whose videos you tend to finish, rank higher. Looking at ${byChannel.size} channels with loaded uploads.` }),
+      el('p', {
+        className: 'summary',
+        textContent:
+          `Unwatched uploads with at least 1.5× the views their channel usually gets ` +
+          `(new uploads are compared with how far a typical video has got at that age). ` +
+          `Channels you rated higher, and whose videos you tend to finish, rank higher. ` +
+          `Looking at ${byChannel.size} channels with loaded uploads.`,
+      }),
       el('div', { className: 'mark-all' }, scan, ' ', discoverSortSelect()),
     );
     const ol = el('ol');
     for (const h of hits.slice(0, DISCOVER_LIMIT)) {
       const t = tastes.get(h.channelKey);
       const why = [`${h.ratio.toFixed(1)}× its usual views (${compact(h.views)} vs. ~${compact(h.typical)})`];
-      if (t?.rating) why.push(`you rated the channel ${'★'.repeat(t.rating)}`);
-      if (t?.liked) why.push(`you liked ${t.liked} of its videos`);
-      if (t?.finishRate !== undefined) why.push(`you finish ${Math.round(t.finishRate * 100)}% of its videos`);
+      if (t?.rating) {
+        why.push(`you rated the channel ${'★'.repeat(t.rating)}`);
+      }
+      if (t?.liked) {
+        why.push(`you liked ${t.liked} of its videos`);
+      }
+      if (t?.finishRate !== undefined) {
+        why.push(`you finish ${Math.round(t.finishRate * 100)}% of its videos`);
+      }
       const name = h.video.channelName ?? byChannel.get(h.channelKey)?.name;
-      ol.append(videoRow({ ...h.video, channelName: name, channelId: h.channelKey, progressPercent: progressOf(h.video.videoId, videos, h.video.progressPercent) }, { markable: true, why: why.join(' · '), subscribed: isSubscribed({ channelId: h.channelKey, channelName: name }) }));
+      ol.append(
+        videoRow(
+          {
+            ...h.video,
+            channelName: name,
+            channelId: h.channelKey,
+            progressPercent: progressOf(h.video.videoId, videos, h.video.progressPercent),
+          },
+          {
+            markable: true,
+            why: why.join(' · '),
+            subscribed: isSubscribed({ channelId: h.channelKey, channelName: name }),
+          },
+        ),
+      );
     }
     body.push(ol);
-    if (!hits.length) body.push(el('p', { className: 'empty', textContent: byChannel.size ? 'No missed hits in the uploads loaded so far. Read more channels above.' : 'No channel uploads loaded yet. Press the button above.' }));
+    if (!hits.length) {
+      body.push(
+        el('p', {
+          className: 'empty',
+          textContent: byChannel.size
+            ? 'No missed hits in the uploads loaded so far. Read more channels above.'
+            : 'No channel uploads loaded yet. Press the button above.',
+        }),
+      );
+    }
   } else {
     const stored = got.discoverRelated as StoredRelated | undefined;
-    const seeds = pickSeeds(signals, order.filter((id) => !nebulaOnlySlug(id)), tastes, channelOf, 15, liked);
-    const find = el('button', { textContent: discoverBusy ? 'Working…' : `Find videos like ${seeds.length} you liked or finished` });
+    const seeds = pickSeeds(
+      signals,
+      order.filter((id) => !nebulaOnlySlug(id)),
+      tastes,
+      channelOf,
+      15,
+      liked,
+    );
+    const find = el('button', {
+      textContent: discoverBusy ? 'Working…' : `Find videos like ${seeds.length} you liked or finished`,
+    });
     find.disabled = discoverBusy || !seeds.length;
     find.addEventListener('click', () => {
       discoverBusy = true;
       status.textContent = 'Starting…';
-      void browser.runtime.sendMessage({ type: 'findRelated', seeds: seeds.map((v) => ({ videoId: v.videoId, title: v.title, channelKey: channelOf(v), liked: !!likes?.videos[v.videoId] })) } satisfies Message);
+      void browser.runtime.sendMessage({
+        type: 'findRelated',
+        seeds: seeds.map((v) => ({
+          videoId: v.videoId,
+          title: v.title,
+          channelKey: channelOf(v),
+          liked: !!likes?.videos[v.videoId],
+        })),
+      } satisfies Message);
       void render();
     });
     const onlyNewInput = el('input', { type: 'checkbox', checked: onlyNewChannels });
-    onlyNewInput.addEventListener('change', async () => {
-      await browser.storage.local.set({ discoverOnlyNewChannels: onlyNewInput.checked });
-      await render();
-    });
-    const known = new Set<string>([...subs.map((c) => c.channelId), ...[...tastes.keys()].filter((k) => tastes.get(k)!.watched > 0)]);
+    onlyNewInput.addEventListener(
+      'change',
+      () => void saveAndRender({ discoverOnlyNewChannels: onlyNewInput.checked }),
+    );
+    const known = new Set<string>([
+      ...subs.map((c) => c.channelId),
+      ...[...tastes.keys()].filter((k) => tastes.get(k)!.watched > 0),
+    ]);
     const picks = sortSuggestions(
-      stored ? rankRelated(stored.sets, seen, tastes, known).filter((p) => (!onlyNewChannels || p.newChannel) && matchesQuery(p.video as StoredVideo, q)) : [],
-      (p) => ({ publishedAt: agoToTime(p.video.publishedText, stored!.fetchedAt), views: parseViews(p.video.viewCountText), score: p.score }),
+      stored
+        ? rankRelated(stored.sets, seen, tastes, known).filter(
+            (p) => (!onlyNewChannels || p.newChannel) && matchesQuery(p.video as StoredVideo, q),
+          )
+        : [],
+      (p) => ({
+        publishedAt: agoToTime(p.video.publishedText, stored!.fetchedAt),
+        views: parseViews(p.video.viewCountText),
+        score: p.score,
+      }),
     );
     body.push(
-      el('p', { className: 'summary', textContent: `Takes videos you liked on YouTube and recent ones you watched to the end (likes count most, then channels you rated highly, at most two per channel), reads what YouTube suggests next to each, and ranks what comes up next to several of them. Nothing is played, so this doesn't touch your history.${stored ? ` Last read ${timeAgo(stored.fetchedAt)} from ${stored.sets.length} videos.` : ''}` }),
-      el('div', { className: 'mark-all' }, find, ' ', el('label', { className: 'sort-label' }, onlyNewInput, ' Only channels new to you'), ' ', discoverSortSelect()),
+      el('p', {
+        className: 'summary',
+        textContent:
+          `Takes videos you liked on YouTube and recent ones you watched to the end ` +
+          `(likes count most, then channels you rated highly, at most two per channel), ` +
+          `reads what YouTube suggests next to each, and ranks what comes up next to several of them. ` +
+          `Nothing is played, so this doesn't touch your history.` +
+          `${stored ? ` Last read ${timeAgo(stored.fetchedAt)} from ${stored.sets.length} videos.` : ''}`,
+      }),
+      el(
+        'div',
+        { className: 'mark-all' },
+        find,
+        ' ',
+        el('label', { className: 'sort-label' }, onlyNewInput, ' Only channels new to you'),
+        ' ',
+        discoverSortSelect(),
+      ),
     );
     const ol = el('ol');
     for (const p of picks.slice(0, DISCOVER_LIMIT)) {
       const n = p.because.length;
-      const why = `${n > 1 ? `Suggested next to ${n} videos you liked or finished` : 'Suggested next to'}: ${p.because.slice(0, 3).join(' · ')}${n > 3 ? ' …' : ''}${p.newChannel ? ' · New channel to you' : ''}`;
-      ol.append(videoRow({ ...p.video, publishedAt: agoToTime(p.video.publishedText, stored!.fetchedAt), progressPercent: progressOf(p.video.videoId, videos, p.video.progressPercent) }, { markable: true, why, subscribed: isSubscribed(p.video) }));
+      const why =
+        `${n > 1 ? `Suggested next to ${n} videos you liked or finished` : 'Suggested next to'}: ` +
+        `${p.because.slice(0, 3).join(' · ')}${n > 3 ? ' …' : ''}${p.newChannel ? ' · New channel to you' : ''}`;
+      ol.append(
+        videoRow(
+          {
+            ...p.video,
+            publishedAt: agoToTime(p.video.publishedText, stored!.fetchedAt),
+            progressPercent: progressOf(p.video.videoId, videos, p.video.progressPercent),
+          },
+          { markable: true, why, subscribed: isSubscribed(p.video) },
+        ),
+      );
     }
     body.push(ol);
-    if (!seeds.length) body.push(el('p', { className: 'empty', textContent: 'No finished videos in your history yet. Sync first, or watch something to the end.' }));
-    else if (!stored) body.push(el('p', { className: 'empty', textContent: 'Press the button above to read YouTube’s suggestions.' }));
-    else if (!picks.length) body.push(el('p', { className: 'empty', textContent: 'Nothing left that you haven’t seen.' }));
+    if (!seeds.length) {
+      body.push(
+        el('p', {
+          className: 'empty',
+          textContent: 'No finished videos in your history yet. Sync first, or watch something to the end.',
+        }),
+      );
+    } else if (!stored) {
+      body.push(el('p', { className: 'empty', textContent: 'Press the button above to read YouTube’s suggestions.' }));
+    } else if (!picks.length) {
+      body.push(el('p', { className: 'empty', textContent: 'Nothing left that you haven’t seen.' }));
+    }
   }
   main.replaceChildren(head, ...body);
 }
@@ -1115,11 +1659,13 @@ async function renderDiscover(videos: Record<string, StoredVideo>, order: string
 let pendingRestore: Backup | undefined;
 
 const backupPicker = el('input', { type: 'file', accept: '.json,application/json' });
-backupPicker.addEventListener('change', async () => {
+async function pickBackup(): Promise<void> {
   const file = backupPicker.files?.[0];
   // So picking the same file again counts as a change.
   backupPicker.value = '';
-  if (!file) return;
+  if (!file) {
+    return;
+  }
   pendingRestore = undefined;
   status.textContent = '';
   try {
@@ -1128,7 +1674,8 @@ backupPicker.addEventListener('change', async () => {
     status.textContent = `Nothing was restored from ${file.name}. ${e instanceof Error ? e.message : String(e)}`;
   }
   await render();
-});
+}
+backupPicker.addEventListener('change', () => void pickBackup());
 
 async function saveBackup(): Promise<void> {
   const now = Date.now();
@@ -1138,7 +1685,8 @@ async function saveBackup(): Promise<void> {
     // Find out now, not on the day you need it.
     parseBackup(json);
   } catch (e) {
-    status.textContent = `No backup was saved, because it couldn’t be restored later. ${e instanceof Error ? e.message : String(e)}`;
+    status.textContent = `No backup was saved, because it couldn’t be restored later. ` +
+      `${e instanceof Error ? e.message : String(e)}`;
     return;
   }
   const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
@@ -1181,22 +1729,50 @@ async function renderSettings(): Promise<void> {
     return b;
   };
   const backup: Node[] = [
-    el('p', { className: 'hint', textContent: 'A backup holds everything Tubarium has saved: your history, ratings, tags, marked clips and settings. Keep the file private, since it lists what you’ve watched.' }),
+    el('p', {
+      className: 'hint',
+      textContent:
+        'A backup holds everything Tubarium has saved: your history, ratings, tags, marked clips and settings. ' +
+        'Keep the file private, since it lists what you’ve watched.',
+    }),
   ];
   const picked = pendingRestore;
   if (picked) {
-    const when = new Date(picked.savedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const when = new Date(picked.savedAt).toLocaleString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
     const current = await browser.storage.local.get(null);
-    backup.push(el('div', { className: 'confirm' },
-      el('p', {}, el('strong', { textContent: 'Replace what Tubarium has now with this backup?' })),
-      el('p', { textContent: `Backup from ${when}: ${describeData(picked.data)}.` }),
-      el('p', { textContent: `Now: ${describeData(current)}.` }),
-      el('div', { className: 'row' },
-        button('Replace with backup', '', () => void restore(picked.data, `Restored the backup from ${when}. Press Sync to add what you’ve watched since.`, true)),
-        button('Cancel', 'secondary', () => {
-          pendingRestore = undefined;
-          void render();
-        }))));
+    backup.push(
+      el(
+        'div',
+        { className: 'confirm' },
+        el('p', {}, el('strong', { textContent: 'Replace what Tubarium has now with this backup?' })),
+        el('p', { textContent: `Backup from ${when}: ${describeData(picked.data)}.` }),
+        el('p', { textContent: `Now: ${describeData(current)}.` }),
+        el(
+          'div',
+          { className: 'row' },
+          button(
+            'Replace with backup',
+            '',
+            () =>
+              void restore(
+                picked.data,
+                `Restored the backup from ${when}. Press Sync to add what you’ve watched since.`,
+                true,
+              ),
+          ),
+          button('Cancel', 'secondary', () => {
+            pendingRestore = undefined;
+            void render();
+          }),
+        ),
+      ),
+    );
   } else {
     backup.push(el('div', { className: 'row' },
       button('Save backup to file', '', () => void saveBackup()),
@@ -1220,13 +1796,17 @@ let renderPending = false;
 function isBusy(): boolean {
   const a = document.activeElement;
   const typing = a instanceof HTMLInputElement && main.contains(a) && a.type !== 'checkbox';
-  const dragging = document.body.classList.contains('dragging-tag') || document.body.classList.contains('dragging-channel');
+  const dragging =
+    document.body.classList.contains('dragging-tag') || document.body.classList.contains('dragging-channel');
   return typing || dragging;
 }
 
 function backgroundRender(): void {
-  if (isBusy()) renderPending = true;
-  else void render();
+  if (isBusy()) {
+    renderPending = true;
+  } else {
+    void render();
+  }
 }
 
 function flushPendingRender(): void {
@@ -1259,20 +1839,31 @@ function showBusy(tasks: BusyTask[]): void {
   const had = (id: string) => busy.some((t) => t.id === id);
   const has = (id: string) => tasks.some((t) => t.id === id);
   // A page opened or reloaded in the middle of the work locks the same buttons as the page that started it.
-  if (has('sync')) syncBtn.disabled = fullBtn.disabled = true;
-  else if (had('sync')) syncBtn.disabled = fullBtn.disabled = !grantBtn.hidden;
+  if (has('sync')) {
+    syncBtn.disabled = fullBtn.disabled = true;
+  } else if (had('sync')) {
+    syncBtn.disabled = fullBtn.disabled = !grantBtn.hidden;
+  }
   const discoverChanged = has('discover') !== had('discover');
-  if (discoverChanged) discoverBusy = has('discover');
+  if (discoverChanged) {
+    discoverBusy = has('discover');
+  }
   busy = tasks;
 
   document.body.classList.toggle('loading', tasks.length > 0);
   // The last label stays while the indicator fades out.
-  if (tasks.length) $('busyText').textContent = tasks[0].label + (tasks.length > 1 ? ` (+${tasks.length - 1} more)` : '');
+  if (tasks.length) {
+    $('busyText').textContent = tasks[0].label + (tasks.length > 1 ? ` (+${tasks.length - 1} more)` : '');
+  }
   $('busyLabel').title = tasks.map((t) => t.label).join('\n');
 
   clearTimeout(busyTimer);
-  if (tasks.length) busyTimer = window.setTimeout(() => showBusy([]), BUSY_STALE_MS);
-  if (discoverChanged && route().view === 'discover') backgroundRender();
+  if (tasks.length) {
+    busyTimer = window.setTimeout(() => showBusy([]), BUSY_STALE_MS);
+  }
+  if (discoverChanged && route().view === 'discover') {
+    backgroundRender();
+  }
 }
 
 // ---------- sync ----------
@@ -1281,7 +1872,9 @@ async function checkPermission(): Promise<boolean> {
   const ok = await browser.permissions.contains(YT);
   grantBtn.hidden = ok;
   syncBtn.disabled = fullBtn.disabled = !ok;
-  if (!ok) status.textContent = 'Firefox needs your OK before the extension can read youtube.com.';
+  if (!ok) {
+    status.textContent = 'Firefox needs your OK before the extension can read youtube.com.';
+  }
   return ok;
 }
 
@@ -1289,25 +1882,35 @@ async function checkPermission(): Promise<boolean> {
 async function checkNebula(): Promise<void> {
   const ok = await browser.permissions.contains(NEBULA);
   grantNebulaBtn.hidden = ok || !preferNebula.checked;
-  if (ok) void browser.runtime.sendMessage({ type: 'syncNebula' } satisfies Message).catch(() => {});
+  if (ok) {
+    void tell({ type: 'syncNebula' });
+  }
 }
 
-grantNebulaBtn.addEventListener('click', async () => {
+async function grantNebula(): Promise<void> {
   await browser.permissions.request(NEBULA);
   await checkNebula();
-});
+}
+grantNebulaBtn.addEventListener('click', () => void grantNebula());
 
 // New matches arrive from the background script.
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !changes.nebulaMatches) return;
-  if (status.textContent?.startsWith('Looking for this channel’s clips')) status.textContent = '';
+  if (area !== 'local' || !changes.nebulaMatches) {
+    return;
+  }
+  if (status.textContent?.startsWith('Looking for this channel’s clips')) {
+    status.textContent = '';
+  }
   backgroundRender();
 });
 
-grantBtn.addEventListener('click', async () => {
+async function grantYouTube(): Promise<void> {
   await browser.permissions.request(YT);
-  if (await checkPermission()) status.textContent = '';
-});
+  if (await checkPermission()) {
+    status.textContent = '';
+  }
+}
+grantBtn.addEventListener('click', () => void grantYouTube());
 
 function startSync(full: boolean): void {
   syncBtn.disabled = fullBtn.disabled = true;
@@ -1319,8 +1922,12 @@ fullBtn.addEventListener('click', () => startSync(true));
 
 browser.runtime.onMessage.addListener((raw: unknown) => {
   const msg = raw as Message;
-  if (msg.type === 'busy') showBusy(msg.tasks);
-  if (msg.type === 'progress') showProgress(msg.progress);
+  if (msg.type === 'busy') {
+    showBusy(msg.tasks);
+  }
+  if (msg.type === 'progress') {
+    showProgress(msg.progress);
+  }
   if (msg.type === 'nebulaStatus') {
     status.textContent = [lastSyncText, msg.text].filter(Boolean).join(' ');
     backgroundRender();
@@ -1339,11 +1946,20 @@ let lastSyncText = '';
 
 function showProgress(p: SyncProgress): void {
   const counts = `${p.pages} pages read, ${p.found} videos found, ${p.added} new`;
-  if (p.state === 'running') status.textContent = p.message ?? `Syncing… ${counts}`;
-  else if (p.state === 'done') status.textContent = p.message ?? `Synced ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${p.added} new videos in your history.`;
-  else status.textContent = `Sync failed: ${p.message ?? 'unknown error'} (${counts})`;
+  if (p.state === 'running') {
+    status.textContent = p.message ?? `Syncing… ${counts}`;
+  } else if (p.state === 'done') {
+    status.textContent =
+      p.message ??
+      `Synced ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ` +
+      `${p.added} new videos in your history.`;
+  } else {
+    status.textContent = `Sync failed: ${p.message ?? 'unknown error'} (${counts})`;
+  }
   lastSyncText = p.state === 'done' ? (status.textContent ?? '') : '';
-  if (p.state !== 'running') syncBtn.disabled = fullBtn.disabled = false;
+  if (p.state !== 'running') {
+    syncBtn.disabled = fullBtn.disabled = false;
+  }
   backgroundRender();
 }
 
@@ -1370,7 +1986,8 @@ function saveSettings(): void {
   void browser.storage.local.set({ settings: { hideShorts: hideShorts.checked, preferNebula: preferNebula.checked } });
 }
 async function loadSettings(): Promise<void> {
-  const settings = (await browser.storage.local.get('settings')).settings as { hideShorts?: boolean; preferNebula?: boolean } | undefined;
+  const settings = (await browser.storage.local.get('settings')).settings as
+    { hideShorts?: boolean; preferNebula?: boolean } | undefined;
   hideShorts.checked = !!settings?.hideShorts;
   preferNebula.checked = settings?.preferNebula ?? true;
 }
@@ -1393,7 +2010,7 @@ const session: Storage | undefined = (() => {
     return undefined;
   }
 })();
-const viewStates: Record<string, ViewState> = JSON.parse(session?.getItem(VIEW_STATE_KEY) ?? '{}');
+const viewStates = JSON.parse(session?.getItem(VIEW_STATE_KEY) ?? '{}') as Record<string, ViewState>;
 let currentHash = location.hash || '#history';
 
 function saveViewState(hash: string): void {
@@ -1411,7 +2028,7 @@ function restoreViewState(hash: string): number {
   return v?.scrollY ?? 0;
 }
 
-window.addEventListener('hashchange', async () => {
+async function changeView(): Promise<void> {
   saveViewState(currentHash);
   currentHash = location.hash || '#history';
   channelFailed.clear();
@@ -1419,19 +2036,32 @@ window.addEventListener('hashchange', async () => {
   const y = restoreViewState(currentHash);
   await render();
   window.scrollTo(0, y);
-});
+}
+window.addEventListener('hashchange', () => void changeView());
 // Also keep the state when the page is closed or reloaded.
 window.addEventListener('pagehide', () => saveViewState(currentHash));
+
+/** Shows what the background script was already doing when this page opened. */
+async function readBusy(): Promise<void> {
+  try {
+    const tasks = (await browser.runtime.sendMessage({ type: 'getBusy' } satisfies Message)) as BusyTask[] | undefined;
+    showBusy(tasks ?? []);
+  } catch {
+    // The background script isn't up yet; it reports by itself once it's busy.
+  }
+}
 
 async function init(): Promise<void> {
   $('version').textContent = `v${browser.runtime.getManifest().version}`;
   await loadSettings();
   const { lastSyncAt } = await browser.storage.local.get('lastSyncAt');
-  void browser.runtime.sendMessage({ type: 'getBusy' } satisfies Message).then((tasks) => showBusy((tasks as BusyTask[] | undefined) ?? [])).catch(() => {});
+  void readBusy();
   const y = restoreViewState(currentHash);
   await render();
   window.scrollTo(0, y);
   void checkNebula();
-  if ((await checkPermission()) && Date.now() - ((lastSyncAt as number | undefined) ?? 0) > AUTO_SYNC_AFTER_MS) startSync(false);
+  if ((await checkPermission()) && Date.now() - ((lastSyncAt as number | undefined) ?? 0) > AUTO_SYNC_AFTER_MS) {
+    startSync(false);
+  }
 }
 void init();

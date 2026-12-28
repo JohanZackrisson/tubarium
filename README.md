@@ -135,7 +135,8 @@ npm run build      # -> dist/
 npm run dev        # rebuild on every change; the loaded extension reloads itself
 npm test
 npm run typecheck
-npm run lint       # web-ext lint
+npm run eslint     # finds likely mistakes in the code
+npm run lint       # Mozilla's checker (web-ext lint), on dist/
 npm run release    # everything Mozilla needs, in release/<version>/
 npm run publish    # the same, and then uploads it to Mozilla
 ```
@@ -164,7 +165,7 @@ It then opens that folder and Mozilla's site. If a check fails in either command
 For add-on reviewers. The JavaScript in the submitted add-on is bundled, but not minified, by esbuild from the TypeScript in `src/`.
 There is no other generated code, and no third-party library ends up in the add-on.
 
-- Needs Node 22.12 or newer. The output is the same on macOS and Linux. All tools are open source, and their versions are fixed in `package-lock.json`.
+- Needs Node 22.13 or newer. The output is the same on macOS and Linux. All tools are open source, and their versions are fixed in `package-lock.json`.
 - Run `npm ci`, then `npm run build`. The result is in `dist/`, which matches the contents of the submitted zip.
 
 ## License

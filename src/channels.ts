@@ -9,8 +9,12 @@ export interface ChannelSummary {
 }
 
 export function channelKey(v: Pick<StoredVideo, 'channelId' | 'channelName'>): string | undefined {
-  if (v.channelId) return v.channelId;
-  if (v.channelName) return `name:${v.channelName}`;
+  if (v.channelId) {
+    return v.channelId;
+  }
+  if (v.channelName) {
+    return `name:${v.channelName}`;
+  }
   return undefined;
 }
 
@@ -21,23 +25,34 @@ export function summarizeChannels(videos: Record<string, StoredVideo>, order: st
   const idByName = new Map<string, string>();
   for (const id of order) {
     const v = videos[id];
-    if (v?.channelId && v.channelName) idByName.set(v.channelName, v.channelId);
+    if (v?.channelId && v.channelName) {
+      idByName.set(v.channelName, v.channelId);
+    }
   }
   for (const id of order) {
     const v = videos[id];
-    if (!v) continue;
+    if (!v) {
+      continue;
+    }
     const channelId = v.channelId ?? (v.channelName ? idByName.get(v.channelName) : undefined);
     const key = channelKey({ channelId, channelName: v.channelName });
-    if (!key) continue;
+    if (!key) {
+      continue;
+    }
     const c = byKey.get(key);
-    if (c) c.watched++;
-    else byKey.set(key, { key, name: v.channelName ?? channelId ?? key, channelId, watched: 1, lastVideo: v });
+    if (c) {
+      c.watched++;
+    } else {
+      byKey.set(key, { key, name: v.channelName ?? channelId ?? key, channelId, watched: 1, lastVideo: v });
+    }
   }
   return [...byKey.values()].sort((a, b) => b.watched - a.watched || a.name.localeCompare(b.name));
 }
 
 export function matchesQuery(v: StoredVideo, query: string): boolean {
-  if (!query) return true;
+  if (!query) {
+    return true;
+  }
   const hay = `${v.title} ${v.channelName ?? ''}`.toLowerCase();
   return query
     .toLowerCase()

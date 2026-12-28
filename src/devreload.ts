@@ -16,19 +16,26 @@ async function readStamp(): Promise<string | undefined> {
 }
 
 export async function setupDevReload(): Promise<void> {
-  if (!__DEV__) return;
+  if (!__DEV__) {
+    return;
+  }
   const { devReopen } = await browser.storage.local.get('devReopen');
   if (devReopen) {
     await browser.storage.local.remove('devReopen');
     await browser.tabs.create({ url: APP_URL, active: true });
   }
   const first = await readStamp();
-  setInterval(async () => {
+  const check = async () => {
     const now = await readStamp();
-    if (!now || now === first) return;
+    if (!now || now === first) {
+      return;
+    }
     const open = await browser.tabs.query({ url: APP_URL });
-    if (open.length) await browser.storage.local.set({ devReopen: true });
+    if (open.length) {
+      await browser.storage.local.set({ devReopen: true });
+    }
     console.log('[Tubarium] rebuilt, reloading');
     browser.runtime.reload();
-  }, 1000);
+  };
+  setInterval(() => void check(), 1000);
 }

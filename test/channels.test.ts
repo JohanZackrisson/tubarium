@@ -7,7 +7,12 @@ const v = (videoId: string, title: string, channelName?: string, channelId?: str
   ({ videoId, title, channelName, channelId, isShort: false, firstSyncedAt: 0, lastSeenAt: 0 });
 
 test('summarizes channels, merging name-only entries with known ids', () => {
-  const videos = { a: v('a', 'A', 'Chan', 'UC1'), b: v('b', 'B', 'Chan'), c: v('c', 'C', 'Other', 'UC2'), d: v('d', 'D') };
+  const videos = {
+    a: v('a', 'A', 'Chan', 'UC1'),
+    b: v('b', 'B', 'Chan'),
+    c: v('c', 'C', 'Other', 'UC2'),
+    d: v('d', 'D'),
+  };
   const list = summarizeChannels(videos, ['b', 'a', 'c', 'd']);
   assert.deepEqual(list.map((c) => [c.key, c.watched, c.lastVideo.videoId]), [['UC1', 2, 'b'], ['UC2', 1, 'c']]);
 });

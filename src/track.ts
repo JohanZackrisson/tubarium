@@ -1,6 +1,7 @@
 // Records the exact time you start watching a video in this Firefox.
 // A play counts once it has run for a few seconds, once per video per page view.
-import type { Message, WatchEvent } from './messages.ts';
+import type { WatchEvent } from './messages.ts';
+import { tell } from './tell.ts';
 
 const COUNT_AFTER_MS = 5000;
 
@@ -14,9 +15,16 @@ function currentVideo(): { videoId: string; isShort: boolean } | undefined {
 }
 
 function pageDetails(): Pick<WatchEvent, 'title' | 'channelName' | 'channelId'> {
-  const title = document.querySelector('ytd-watch-metadata h1')?.textContent?.trim() || document.title.replace(/ - YouTube$/, '').trim() || undefined;
-  const owner = document.querySelector<HTMLAnchorElement>('ytd-watch-metadata ytd-channel-name a, ytd-video-owner-renderer ytd-channel-name a');
-  const channelId = document.querySelector<HTMLMetaElement>('meta[itemprop="channelId"]')?.content || owner?.href.match(/\/channel\/(UC[\w-]+)/)?.[1];
+  const title =
+    document.querySelector('ytd-watch-metadata h1')?.textContent?.trim() ||
+    document.title.replace(/ - YouTube$/, '').trim() ||
+    undefined;
+  const owner = document.querySelector<HTMLAnchorElement>(
+    'ytd-watch-metadata ytd-channel-name a, ytd-video-owner-renderer ytd-channel-name a',
+  );
+  const channelId =
+    document.querySelector<HTMLMetaElement>('meta[itemprop="channelId"]')?.content ||
+    owner?.href.match(/\/channel\/(UC[\w-]+)/)?.[1];
   return { title, channelName: owner?.textContent?.trim() || undefined, channelId };
 }
 
@@ -28,17 +36,23 @@ export function setupWatchTracking(): void {
     'playing',
     () => {
       const cur = currentVideo();
-      if (!cur || counted.has(cur.videoId) || pending?.videoId === cur.videoId) return;
-      if (pending) clearTimeout(pending.timer);
+      if (!cur || counted.has(cur.videoId) || pending?.videoId === cur.videoId) {
+        return;
+      }
+      if (pending) {
+        clearTimeout(pending.timer);
+      }
       const startedAt = Date.now();
       pending = {
         videoId: cur.videoId,
         timer: window.setTimeout(() => {
           pending = undefined;
-          if (currentVideo()?.videoId !== cur.videoId) return;
+          if (currentVideo()?.videoId !== cur.videoId) {
+            return;
+          }
           counted.add(cur.videoId);
           const event: WatchEvent = { ...cur, at: startedAt, ...pageDetails() };
-          void browser.runtime.sendMessage({ type: 'watched', event } satisfies Message).catch(() => {});
+          void tell({ type: 'watched', event });
         }, COUNT_AFTER_MS),
       };
     },
@@ -50,15 +64,23 @@ export function setupWatchTracking(): void {
   const lastSent = new Map<string, number>();
   const sendProgress = () => {
     const cur = currentVideo();
-    if (!cur || !counted.has(cur.videoId)) return;
+    if (!cur || !counted.has(cur.videoId)) {
+      return;
+    }
     const player = document.querySelector('#movie_player, #shorts-player');
-    if (player?.classList.contains('ad-showing')) return;
-    const video = (player?.querySelector('video') ?? document.querySelector('video')) as HTMLVideoElement | null;
-    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+    if (player?.classList.contains('ad-showing')) {
+      return;
+    }
+    const video = player?.querySelector('video') ?? document.querySelector('video');
+    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
+      return;
+    }
     const percent = Math.round((video.currentTime / video.duration) * 100);
-    if (lastSent.get(cur.videoId) === percent) return;
+    if (lastSent.get(cur.videoId) === percent) {
+      return;
+    }
     lastSent.set(cur.videoId, percent);
-    void browser.runtime.sendMessage({ type: 'watchProgress', videoId: cur.videoId, percent } satisfies Message).catch(() => {});
+    void tell({ type: 'watchProgress', videoId: cur.videoId, percent });
   };
   window.setInterval(sendProgress, 10_000);
   document.addEventListener('pause', sendProgress, true);
@@ -69,6 +91,10 @@ export function setupWatchTracking(): void {
   // YouTube is a single-page app: forget the per-view state when you move to another video.
   document.addEventListener('yt-navigate-finish', () => {
     const cur = currentVideo();
-    for (const id of counted) if (id !== cur?.videoId) counted.delete(id);
+    for (const id of counted) {
+      if (id !== cur?.videoId) {
+        counted.delete(id);
+      }
+    }
   });
 }

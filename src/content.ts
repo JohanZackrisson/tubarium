@@ -1,11 +1,20 @@
 // Runs on youtube.com. Reads the signed-in user's watch history the same way
 // the history page does: the first page from the page's own data, later pages
 // from YouTube's internal "browse" endpoint with the continuation token.
-import { extractInitialData, extractYtcfg, parseChannelList, parseHistory, type ChannelItem, type HistoryItem } from './parse.ts';
+import {
+  extractInitialData,
+  extractYtcfg,
+  parseChannelList,
+  parseHistory,
+  type ChannelItem,
+  type HistoryItem,
+  type Ytcfg,
+} from './parse.ts';
 import type { ChannelPage, Message, SyncProgress } from './messages.ts';
 import { setupCleanMode } from './clean.ts';
 import { setupWatchTracking } from './track.ts';
 import { labelToDate } from './dates.ts';
+import { tell } from './tell.ts';
 
 setupCleanMode();
 setupWatchTracking();
@@ -17,7 +26,8 @@ const KNOWN_STREAK_STOP = 40;
 
 // In Firefox, content-script fetch runs with the extension's identity;
 // content.fetch makes the request as the page itself, with its cookies.
-const pageFetch: typeof fetch = (globalThis as any).content?.fetch?.bind((globalThis as any).content) ?? fetch.bind(globalThis);
+const pageWorld = (globalThis as { content?: { fetch: typeof fetch } }).content;
+const pageFetch: typeof fetch = pageWorld?.fetch?.bind(pageWorld) ?? fetch.bind(globalThis);
 
 browser.runtime.onMessage.addListener((raw: unknown) => {
   const msg = raw as Message;
@@ -25,8 +35,12 @@ browser.runtime.onMessage.addListener((raw: unknown) => {
     void runSync(msg.full, new Set(msg.knownIds), new Set(msg.knownLikes ?? []));
     return Promise.resolve(true);
   }
-  if (msg.type === 'channelPages') return channelPages(msg.channelId, msg.continuation, msg.pages);
-  if (msg.type === 'relatedVideos') return relatedVideos(msg.videoId);
+  if (msg.type === 'channelPages') {
+    return channelPages(msg.channelId, msg.continuation, msg.pages);
+  }
+  if (msg.type === 'relatedVideos') {
+    return relatedVideos(msg.videoId);
+  }
 });
 
 /**
@@ -35,7 +49,8 @@ browser.runtime.onMessage.addListener((raw: unknown) => {
  */
 async function relatedVideos(videoId: string): Promise<HistoryItem[]> {
   const { cfg } = await loadFirstPage(location.pathname);
-  const data = (await innertube(cfg, 'next', { videoId })) as any;
+  const data = (await innertube(cfg, 'next', { videoId })) as
+    { contents?: { twoColumnWatchNextResults?: { secondaryResults?: unknown } } } | undefined;
   const side = data?.contents?.twoColumnWatchNextResults?.secondaryResults ?? data;
   const items = parseHistory(side).items.filter((i) => i.videoId !== videoId);
   log('related to', videoId, items.length);
@@ -43,13 +58,15 @@ async function relatedVideos(videoId: string): Promise<HistoryItem[]> {
 }
 
 function report(progress: SyncProgress): void {
-  void browser.runtime.sendMessage({ type: 'progress', progress } satisfies Message).catch(() => {});
+  void tell({ type: 'progress', progress });
 }
 
 async function save(items: HistoryItem[], first: boolean): Promise<number> {
   const now = new Date();
   const dated = items.map((it) => ({ ...it, watchedDate: labelToDate(it.dayLabel, now) }));
-  return ((await browser.runtime.sendMessage({ type: 'saveBatch', items: dated, first } satisfies Message)) as number) ?? 0;
+  return (
+    ((await browser.runtime.sendMessage({ type: 'saveBatch', items: dated, first } satisfies Message)) as number) ?? 0
+  );
 }
 
 async function runSync(full: boolean, known: Set<string>, knownLikes: Set<string>): Promise<void> {
@@ -57,8 +74,12 @@ async function runSync(full: boolean, known: Set<string>, knownLikes: Set<string
   try {
     const { cfg, data } = await loadFirstPage('/feed/history');
     log('first page loaded', { loggedIn: cfg.LOGGED_IN, hasData: !!data });
-    if (cfg.LOGGED_IN === false) throw new Error('Not signed in to YouTube in this Firefox.');
-    if (!data) throw new Error('Could not find the history data on the page. YouTube may have changed its layout.');
+    if (cfg.LOGGED_IN === false) {
+      throw new Error('Not signed in to YouTube in this Firefox.');
+    }
+    if (!data) {
+      throw new Error('Could not find the history data on the page. YouTube may have changed its layout.');
+    }
 
     let page = parseHistory(data);
     let streak = 0;
@@ -66,11 +87,17 @@ async function runSync(full: boolean, known: Set<string>, knownLikes: Set<string
       progress.pages++;
       progress.found += page.items.length;
       progress.added += await save(page.items, progress.pages === 1);
-      for (const it of page.items) streak = known.has(it.videoId) ? streak + 1 : 0;
+      for (const it of page.items) {
+        streak = known.has(it.videoId) ? streak + 1 : 0;
+      }
       report({ ...progress });
 
-      if (!page.continuation || progress.pages >= MAX_PAGES) break;
-      if (!full && streak >= KNOWN_STREAK_STOP) break;
+      if (!page.continuation || progress.pages >= MAX_PAGES) {
+        break;
+      }
+      if (!full && streak >= KNOWN_STREAK_STOP) {
+        break;
+      }
       await new Promise((r) => setTimeout(r, PAGE_DELAY_MS));
       const next = await browse(cfg, page.continuation);
       page = parseHistory(next, page.lastDayLabel);
@@ -96,14 +123,19 @@ async function channelPages(channelId: string, continuation: string | undefined,
   if (continuation) {
     page = parseHistory(await browse(cfg, continuation));
   } else {
-    if (!data) throw new Error('Could not read the channel page.');
-    result.channelName = (data as any)?.metadata?.channelMetadataRenderer?.title;
+    if (!data) {
+      throw new Error('Could not read the channel page.');
+    }
+    result.channelName = (data as { metadata?: { channelMetadataRenderer?: { title?: string } } }).metadata
+      ?.channelMetadataRenderer?.title;
     page = parseHistory(data);
   }
   for (let n = 1; ; n++) {
     result.items.push(...page.items);
     result.continuation = page.continuation;
-    if (!page.continuation || n >= pages) break;
+    if (!page.continuation || n >= pages) {
+      break;
+    }
     await new Promise((r) => setTimeout(r, PAGE_DELAY_MS));
     page = parseHistory(await browse(cfg, page.continuation));
   }
@@ -117,7 +149,7 @@ const FEED_PAGES = 4;
  * Reads the channels you subscribe to (/feed/channels) and the newest uploads
  * from them (/feed/subscriptions). A failure here doesn't fail the history sync.
  */
-async function syncSubscriptions(cfg: Record<string, any>, progress: SyncProgress): Promise<void> {
+async function syncSubscriptions(cfg: Ytcfg, progress: SyncProgress): Promise<void> {
   try {
     report({ ...progress, message: 'Reading your subscriptions…' });
     const first = await loadFirstPage('/feed/channels');
@@ -125,7 +157,9 @@ async function syncSubscriptions(cfg: Record<string, any>, progress: SyncProgres
     let page = parseChannelList(first.data);
     for (let n = 0; n < 100; n++) {
       channels.push(...page.channels);
-      if (!page.continuation) break;
+      if (!page.continuation) {
+        break;
+      }
       await new Promise((r) => setTimeout(r, PAGE_DELAY_MS));
       page = parseChannelList(await browse(cfg, page.continuation));
     }
@@ -138,7 +172,9 @@ async function syncSubscriptions(cfg: Record<string, any>, progress: SyncProgres
     let feed = parseHistory(feedFirst.data);
     for (let n = 1; ; n++) {
       items.push(...feed.items);
-      if (!feed.continuation || n >= FEED_PAGES) break;
+      if (!feed.continuation || n >= FEED_PAGES) {
+        break;
+      }
       await new Promise((r) => setTimeout(r, PAGE_DELAY_MS));
       feed = parseHistory(await browse(cfg, feed.continuation));
     }
@@ -146,7 +182,8 @@ async function syncSubscriptions(cfg: Record<string, any>, progress: SyncProgres
     await browser.runtime.sendMessage({ type: 'saveFeed', items } satisfies Message);
   } catch (e) {
     log('subscriptions failed', e);
-    progress.message = `History synced, but reading subscriptions failed: ${e instanceof Error ? e.message : String(e)}`;
+    progress.message = `History synced, but reading subscriptions failed: ` +
+      `${e instanceof Error ? e.message : String(e)}`;
   }
 }
 
@@ -157,7 +194,7 @@ const LIKES_MAX_PAGES = 100;
  * sync stops at the first page whose likes are all known; a full sync, or the
  * first one, reads it all so unliked videos drop out. A failure doesn't fail the sync.
  */
-async function syncLikes(cfg: Record<string, any>, progress: SyncProgress, full: boolean, known: Set<string>): Promise<void> {
+async function syncLikes(cfg: Ytcfg, progress: SyncProgress, full: boolean, known: Set<string>): Promise<void> {
   try {
     report({ ...progress, message: 'Reading your liked videos…' });
     const first = await loadFirstPage('/playlist?list=LL');
@@ -170,25 +207,39 @@ async function syncLikes(cfg: Record<string, any>, progress: SyncProgress, full:
         complete = true;
         break;
       }
-      if (n >= LIKES_MAX_PAGES) break;
-      if (!full && known.size && page.items.every((i) => known.has(i.videoId))) break;
+      if (n >= LIKES_MAX_PAGES) {
+        break;
+      }
+      if (!full && known.size && page.items.every((i) => known.has(i.videoId))) {
+        break;
+      }
       await new Promise((r) => setTimeout(r, PAGE_DELAY_MS));
       page = parseHistory(await browse(cfg, page.continuation));
     }
     log('liked videos', items.length, 'complete', complete);
-    if (items.length) await browser.runtime.sendMessage({ type: 'saveLikes', items, complete } satisfies Message);
+    if (items.length) {
+      await browser.runtime.sendMessage({ type: 'saveLikes', items, complete } satisfies Message);
+    }
   } catch (e) {
     log('likes failed', e);
-    progress.message = `${progress.message ? `${progress.message} ` : ''}Reading your liked videos failed: ${e instanceof Error ? e.message : String(e)}`;
+    progress.message = `${progress.message ? `${progress.message} ` : ''}Reading your liked videos failed: ` +
+      `${e instanceof Error ? e.message : String(e)}`;
   }
 }
 
+/** The page's own global variables that are read here. */
+interface PageGlobals {
+  ytInitialData?: unknown;
+  ytcfg?: { data_?: unknown };
+  JSON: JSON;
+}
+
 /** Copies a page object into the content script's world. */
-function fromPage<T>(get: (w: any) => unknown): T | undefined {
+function fromPage<T>(get: (w: PageGlobals) => unknown): T | undefined {
   try {
-    const w = (window as any).wrappedJSObject ?? window;
+    const w = (window as { wrappedJSObject?: PageGlobals }).wrappedJSObject ?? (window);
     const v = get(w);
-    return v == null ? undefined : JSON.parse(w.JSON.stringify(v));
+    return v == null ? undefined : (JSON.parse(w.JSON.stringify(v)) as T);
   } catch (e) {
     log('could not read page variable', e);
     return undefined;
@@ -199,11 +250,13 @@ function fromPage<T>(get: (w: any) => unknown): T | undefined {
  * Prefers the data the history page already holds (this tab was opened on it),
  * and falls back to downloading the page and parsing its HTML.
  */
-async function loadFirstPage(path: string): Promise<{ cfg: Record<string, any>; data: unknown }> {
+async function loadFirstPage(path: string): Promise<{ cfg: Ytcfg; data: unknown }> {
   if (location.pathname === path) {
     const data = fromPage((w) => w.ytInitialData);
-    const cfg = fromPage<Record<string, any>>((w) => w.ytcfg?.data_);
-    if (data && cfg) return { cfg, data };
+    const cfg = fromPage<Ytcfg>((w) => w.ytcfg?.data_);
+    if (data && cfg) {
+      return { cfg, data };
+    }
   }
   const html = await (await pageFetch(path, { credentials: 'include' })).text();
   return { cfg: extractYtcfg(html), data: extractInitialData(html) };
@@ -213,23 +266,31 @@ function log(...args: unknown[]): void {
   console.log('[Tubarium]', ...args);
 }
 
-function browse(cfg: Record<string, any>, continuation: string): Promise<unknown> {
+function browse(cfg: Ytcfg, continuation: string): Promise<unknown> {
   return innertube(cfg, 'browse', { continuation });
 }
 
 /** Calls one of YouTube's internal /youtubei/v1 endpoints, signed like the web client. */
-async function innertube(cfg: Record<string, any>, endpoint: string, body: Record<string, unknown>): Promise<unknown> {
+async function innertube(cfg: Ytcfg, endpoint: string, body: Record<string, unknown>): Promise<unknown> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Origin': location.origin,
     'X-Goog-AuthUser': String(cfg.SESSION_INDEX ?? 0),
     'X-Youtube-Client-Name': String(cfg.INNERTUBE_CONTEXT_CLIENT_NAME ?? 1),
-    'X-Youtube-Client-Version': String(cfg.INNERTUBE_CLIENT_VERSION ?? cfg.INNERTUBE_CONTEXT?.client?.clientVersion ?? ''),
+    'X-Youtube-Client-Version': String(
+      cfg.INNERTUBE_CLIENT_VERSION ?? cfg.INNERTUBE_CONTEXT?.client?.clientVersion ?? '',
+    ),
   };
   const auth = await authHeader();
-  if (auth) headers.Authorization = auth;
-  if (cfg.DELEGATED_SESSION_ID) headers['X-Goog-PageId'] = String(cfg.DELEGATED_SESSION_ID);
-  if (cfg.VISITOR_DATA) headers['X-Goog-Visitor-Id'] = String(cfg.VISITOR_DATA);
+  if (auth) {
+    headers.Authorization = auth;
+  }
+  if (cfg.DELEGATED_SESSION_ID) {
+    headers['X-Goog-PageId'] = String(cfg.DELEGATED_SESSION_ID);
+  }
+  if (cfg.VISITOR_DATA) {
+    headers['X-Goog-Visitor-Id'] = String(cfg.VISITOR_DATA);
+  }
 
   const key = cfg.INNERTUBE_API_KEY ? `&key=${encodeURIComponent(cfg.INNERTUBE_API_KEY)}` : '';
   const res = await pageFetch(`/youtubei/v1/${endpoint}?prettyPrint=false${key}`, {
@@ -238,7 +299,9 @@ async function innertube(cfg: Record<string, any>, endpoint: string, body: Recor
     headers,
     body: JSON.stringify({ context: cfg.INNERTUBE_CONTEXT, ...body }),
   });
-  if (!res.ok) throw new Error(`YouTube answered ${res.status} on ${endpoint}.`);
+  if (!res.ok) {
+    throw new Error(`YouTube answered ${res.status} on ${endpoint}.`);
+  }
   return res.json();
 }
 
@@ -258,7 +321,9 @@ async function authHeader(): Promise<string | undefined> {
     ['__Secure-3PAPISID', 'SAPISID3PHASH'],
   ] as const) {
     const value = cookies[name];
-    if (value) parts.push(`${label} ${ts}_${await sha1(`${ts} ${value} ${location.origin}`)}`);
+    if (value) {
+      parts.push(`${label} ${ts}_${await sha1(`${ts} ${value} ${location.origin}`)}`);
+    }
   }
   return parts.length ? parts.join(' ') : undefined;
 }
