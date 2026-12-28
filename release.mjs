@@ -39,7 +39,8 @@ function step(text, job) {
 }
 
 function release() {
-  if (Number(process.versions.node.split('.')[0]) < 22) throw new Error(`This needs Node 22 or newer; you have ${process.version}.`);
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 12)) throw new Error(`This needs Node 22.12 or newer; you have ${process.version}.`);
   const args = process.argv.slice(2);
   const wants = args.filter((a) => !a.startsWith('--'));
   if (wants.length > 1) throw new Error(`Expected one version, got: ${wants.join(' ')}`);
