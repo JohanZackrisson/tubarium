@@ -11,7 +11,7 @@ export interface StoredVideo extends HistoryItem {
   progressAt?: number;
   /** Every recorded start time, newest first (capped). */
   watchTimes?: number[];
-  /** Set when your last play was on Nebula, so YouTube's own history doesn't list it. */
+  /** Set when the play at watchedAt was on Nebula, so YouTube's own history doesn't list it. */
   watchedOn?: 'nebula';
 }
 

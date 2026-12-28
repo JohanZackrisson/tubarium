@@ -469,8 +469,23 @@ function route(): Route {
   return { view: 'history' };
 }
 
+/** Which render drew last; they're numbered in the order they started. */
+let rendersStarted = 0;
+let lastDrawn = 0;
+/** Ask after every wait: false once you've gone to another page, or a newer render has drawn this one. */
+type MayDraw = () => boolean;
+
 async function render(): Promise<void> {
   renderPending = false;
+  const n = ++rendersStarted;
+  const hash = location.hash;
+  const mayDraw = () => {
+    if (location.hash !== hash || n < lastDrawn) {
+      return false;
+    }
+    lastDrawn = n;
+    return true;
+  };
   const r = route();
   const navView = r.view === 'channel' ? 'channels' : r.view;
   for (const a of document.querySelectorAll<HTMLAnchorElement>('nav a')) {
@@ -495,6 +510,9 @@ async function render(): Promise<void> {
     'channelSort',
     'channelOnlyNew',
   ]);
+  if (!mayDraw()) {
+    return;
+  }
   marked = (extra.markedWatched as Record<string, number> | undefined) ?? {};
   notInterested = (extra.notInterested as Record<string, number> | undefined) ?? {};
   likes = extra.likes as Likes | undefined;
@@ -508,13 +526,13 @@ async function render(): Promise<void> {
       .map((v) => [v.channelName!, v.channelId!]),
   );
   if (r.view === 'settings') {
-    await renderSettings();
+    await renderSettings(mayDraw);
   } else if (r.view === 'channels') {
-    await renderChannels(data.videos, data.order);
+    await renderChannels(data.videos, data.order, mayDraw);
   } else if (r.view === 'channel') {
-    await renderChannel(r.key, data.videos, data.order);
+    await renderChannel(r.key, data.videos, data.order, mayDraw);
   } else if (r.view === 'discover') {
-    await renderDiscover(data.videos, data.order);
+    await renderDiscover(data.videos, data.order, mayDraw);
   } else {
     renderHistory(data.videos, data.order);
   }
@@ -724,7 +742,7 @@ async function toggleGroup(key: string): Promise<void> {
  * ("Group/Tag"), counts, and clicking tags to filter. Tags drag onto channels
  * and channels drop onto tags.
  */
-function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
+function tagSidebar(tags: TagState, channels: string[]): HTMLElement {
   const counts = tagCounts(tags);
   const side = el('aside', { className: 'tag-side' });
 
@@ -767,13 +785,14 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
     void render();
   };
 
-  const tagged = Object.keys(tags.channelTags).length;
+  // Channels you don't subscribe to can have tags too, but aren't on this page.
+  const untagged = channels.filter((key) => !tags.channelTags[key]?.length).length;
   const special = el('div', { className: 'tag-special' });
   const allBtn = el(
     'button',
     { className: `tag-row${tagFilters.length ? '' : ' on'}` },
     el('span', { textContent: 'All channels' }),
-    el('span', { className: 'count', textContent: String(totalChannels) }),
+    el('span', { className: 'count', textContent: String(channels.length) }),
   );
   allBtn.addEventListener('click', () => {
     tagFilters = [];
@@ -783,7 +802,7 @@ function tagSidebar(tags: TagState, totalChannels: number): HTMLElement {
     'button',
     { className: `tag-row${tagFilters.includes(UNTAGGED) ? ' on' : ''}` },
     el('span', { textContent: 'Untagged' }),
-    el('span', { className: 'count', textContent: String(Math.max(0, totalChannels - tagged)) }),
+    el('span', { className: 'count', textContent: String(untagged) }),
   );
   untaggedBtn.addEventListener('click', () => toggleFilter(UNTAGGED));
   if (tagFilters.includes(UNTAGGED)) {
@@ -972,13 +991,20 @@ async function subscriptionCards(
   });
 }
 
-async function renderChannels(videos: Record<string, StoredVideo>, order: string[]): Promise<void> {
+async function renderChannels(
+  videos: Record<string, StoredVideo>,
+  order: string[],
+  mayDraw: MayDraw,
+): Promise<void> {
   const q = search.value.trim().toLowerCase();
   const tags = await loadTags();
   collapsedGroups = new Set(
     ((await browser.storage.local.get('collapsedTagGroups')).collapsedTagGroups as string[] | undefined) ?? [],
   );
   const all = await subscriptionCards(videos, order);
+  if (!mayDraw()) {
+    return;
+  }
   if (!all) {
     main.replaceChildren(
       el('p', { className: 'empty', textContent: 'Press “Sync” to load the channels you subscribe to.' }),
@@ -1059,7 +1085,7 @@ async function renderChannels(videos: Record<string, StoredVideo>, order: string
       : `${channels.length} of ${all.length} subscribed channels`;
   main.replaceChildren(
     el('div', { className: 'channels-layout' },
-      tagSidebar(tags, all.length),
+      tagSidebar(tags, all.map((c) => c.key)),
       el('section', {},
         el('div', { className: 'summary-row' },
           el('p', { className: 'summary', textContent: `${shownText}, ${withNew} with new uploads.` }),
@@ -1134,7 +1160,12 @@ async function loadUploads(channelId: string, continuation?: string): Promise<vo
   backgroundRender();
 }
 
-async function renderChannel(key: string, videos: Record<string, StoredVideo>, order: string[]): Promise<void> {
+async function renderChannel(
+  key: string,
+  videos: Record<string, StoredVideo>,
+  order: string[],
+  mayDraw: MayDraw,
+): Promise<void> {
   const q = search.value.trim();
   const channelId = resolveChannelId(key, videos);
   const fromHistory = order
@@ -1150,6 +1181,9 @@ async function renderChannel(key: string, videos: Record<string, StoredVideo>, o
   const uploads = channelId
     ? ((await browser.storage.local.get(cacheKey))[cacheKey] as ChannelUploads | undefined)
     : undefined;
+  if (!mayDraw()) {
+    return;
+  }
   const name = uploads?.channelName ?? fromHistory[0]?.channelName ?? key.replace(/^name:/, '');
 
   if (
@@ -1166,6 +1200,9 @@ async function renderChannel(key: string, videos: Record<string, StoredVideo>, o
         (f) => f.channelId === channelId,
       )
     : [];
+  if (!mayDraw()) {
+    return;
+  }
   const inCache = new Set(uploads?.items.map((i) => i.videoId));
   const items: Video[] = [
     ...feedItems.filter((f) => !inCache.has(f.videoId)),
@@ -1208,6 +1245,9 @@ async function renderChannel(key: string, videos: Record<string, StoredVideo>, o
   }
 
   const nebulaRow = await nebulaLine(channelId ?? key, items);
+  if (!mayDraw()) {
+    return;
+  }
 
   const tabs = el('div', { className: 'seg' });
   for (const [mode, label] of [
@@ -1390,9 +1430,16 @@ function compact(n: number): string {
   return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 }
 
-async function renderDiscover(videos: Record<string, StoredVideo>, order: string[]): Promise<void> {
+async function renderDiscover(
+  videos: Record<string, StoredVideo>,
+  order: string[],
+  mayDraw: MayDraw,
+): Promise<void> {
   const q = search.value.trim();
   const got = await browser.storage.local.get(null);
+  if (!mayDraw()) {
+    return;
+  }
   discoverTab = (got.discoverTab as DiscoverTab | undefined) ?? 'hits';
   onlyNewChannels = !!got.discoverOnlyNewChannels;
   discoverSort = (got.discoverSort as DiscoverSort | undefined) ?? 'date';
@@ -1722,7 +1769,7 @@ async function restore(data: Stored, done: string, undoable: boolean): Promise<v
   status.replaceChildren(`${done} `, undo);
 }
 
-async function renderSettings(): Promise<void> {
+async function renderSettings(mayDraw: MayDraw): Promise<void> {
   const button = (textContent: string, className: string, onClick: () => void) => {
     const b = el('button', { textContent, className });
     b.addEventListener('click', onClick);
@@ -1746,6 +1793,9 @@ async function renderSettings(): Promise<void> {
       minute: '2-digit',
     });
     const current = await browser.storage.local.get(null);
+    if (!mayDraw()) {
+      return;
+    }
     backup.push(
       el(
         'div',
@@ -2034,8 +2084,12 @@ async function changeView(): Promise<void> {
   channelFailed.clear();
   visitedThisView = undefined;
   const y = restoreViewState(currentHash);
+  const hash = currentHash;
   await render();
-  window.scrollTo(0, y);
+  // Unless you've gone on to another page meanwhile.
+  if (currentHash === hash) {
+    window.scrollTo(0, y);
+  }
 }
 window.addEventListener('hashchange', () => void changeView());
 // Also keep the state when the page is closed or reloaded.

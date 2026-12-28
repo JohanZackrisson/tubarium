@@ -73,6 +73,7 @@ A clean, personal view of your YouTube watch history.
 - **How far you got**: a red bar under the thumbnail and "45% watched" or "Finished" (90%+). It comes from
   YouTube's own resume bar when you sync, and while you watch in this Firefox the extension updates it
   every 10 seconds and when you pause or leave (not during ads).
+  It shows the furthest you've got, so opening a finished video again doesn't make it unfinished.
   A video only counts as played (for Not watched and the new-uploads badge) once you've reached 90%;
   half-watched videos stay in Not watched with their progress bar. Older history with no progress info counts as played.
 - **Auto-sync**: opening the page syncs automatically if the last sync is more than an hour old.

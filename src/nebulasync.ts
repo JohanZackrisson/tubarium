@@ -14,7 +14,7 @@ import { channelKey } from './channels.ts';
 import { applyPlays, nebulaOnlySlug, type NebulaPlay } from './nebulahistory.ts';
 import type { NebulaHistoryRead } from './nebularead.ts';
 import { clearBusy, setBusy } from './busy.ts';
-import { makeQueue } from './queue.ts';
+import { makeQueue, type InTurn } from './queue.ts';
 import { loadAll } from './storage.ts';
 import { agoToTime } from './dates.ts';
 import {
@@ -335,21 +335,33 @@ export async function applyNebulaHistory(): Promise<number> {
   return next.order.length - order.length;
 }
 
-/** Reads your Nebula history through `read`, which asks a nebula.tv tab, and stores it. */
+/**
+ * Reads your Nebula history through `read`, which asks a nebula.tv tab, and stores it.
+ * `inTurn` is the queue that all history writes go through.
+ */
 export async function fetchNebulaHistory(
   full: boolean,
   read: (known: Record<string, number>, full: boolean) => Promise<NebulaHistoryRead>,
+  inTurn: InTurn,
 ): Promise<NebulaHistoryRead> {
-  const old = (await browser.storage.local.get('nebulaHistory')).nebulaHistory as NebulaHistory | undefined;
+  const stored = async () =>
+    (await browser.storage.local.get('nebulaHistory')).nebulaHistory as NebulaHistory | undefined;
+  const old = await stored();
   const known = Object.fromEntries(Object.values(old?.plays ?? {}).map((p) => [p.slug, p.at]));
   // The first time there's nothing to stop at, so it reads everything.
   const got = await read(known, full || !old);
   if (got.signedIn) {
-    const plays = { ...old?.plays };
-    for (const p of got.plays) {
-      plays[p.slug] = p;
-    }
-    await browser.storage.local.set({ nebulaHistory: { fetchedAt: Date.now(), plays } satisfies NebulaHistory });
+    await inTurn(async () => {
+      // You restored a backup meanwhile: leave that as it is. The next sync reads what it lacks.
+      if ((await stored())?.fetchedAt !== old?.fetchedAt) {
+        return;
+      }
+      const plays = { ...old?.plays };
+      for (const p of got.plays) {
+        plays[p.slug] = p;
+      }
+      await browser.storage.local.set({ nebulaHistory: { fetchedAt: Date.now(), plays } satisfies NebulaHistory });
+    });
   }
   return got;
 }

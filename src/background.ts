@@ -15,6 +15,7 @@ import {
   syncNebula,
 } from './nebulasync.ts';
 import {
+  lastPlayedOnNebula,
   loadAll,
   mergeBatch,
   recordProgress,
@@ -207,6 +208,7 @@ async function importNebula(full: boolean): Promise<void> {
       full,
       async (known, all) =>
         (await sendWhenReady(id, { type: 'readNebulaHistory', known, full: all })) as NebulaHistoryRead,
+      inTurn,
     );
     if (!got.signedIn) {
       text = 'Nebula history not read: you’re not signed in to nebula.tv in this Firefox.';
@@ -231,7 +233,7 @@ async function importNebula(full: boolean): Promise<void> {
     await writeInTurn(applyNebulaHistory);
     if (!text) {
       const { videos } = await loadAll();
-      text = `${Object.values(videos).filter((v) => v.watchedOn === 'nebula').length} clips ` +
+      text = `${Object.values(videos).filter(lastPlayedOnNebula).length} clips ` +
         `in your history were last watched on Nebula.`;
     }
     if (failed === undefined) {
