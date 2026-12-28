@@ -5,6 +5,8 @@
 
 const FLAG = 'betterYoutubeClean';
 
+// In theater mode YouTube moves the live chat out of #secondary into
+// #panels-full-bleed-container, next to the player, and pads #columns to match.
 const CSS = `
 html.byt-clean #masthead-container,
 html.byt-clean tp-yt-app-drawer#guide,
@@ -22,10 +24,12 @@ html.byt-clean .ytp-ce-element,
 html.byt-clean .ytp-pause-overlay,
 html.byt-clean .ytp-suggested-action,
 html.byt-clean .ytp-autonav-endscreen-countdown-overlay,
-html.byt-clean #chat-container { display: none !important; }
+html.byt-clean #chat-container,
+html.byt-clean #panels-full-bleed-container { display: none !important; }
 html.byt-clean ytd-app { --ytd-masthead-height: 0px !important; }
 html.byt-clean #page-manager { margin-top: 0 !important; }
 html.byt-clean ytd-watch-flexy #columns { max-width: 1280px !important; margin: 0 auto !important; }
+html.byt-clean ytd-watch-flexy[fixed-panels] #columns { padding-right: 0 !important; }
 html.byt-clean ytd-watch-flexy #primary {
   max-width: none !important; width: 100% !important; padding-top: 16px !important;
 }
