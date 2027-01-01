@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesQuery, summarizeChannels } from '../src/channels.ts';
+import { matchesQuery, subscriptionCheck, summarizeChannels } from '../src/channels.ts';
 import type { StoredVideo } from '../src/messages.ts';
 
 const v = (videoId: string, title: string, channelName?: string, channelId?: string): StoredVideo =>
@@ -22,4 +22,13 @@ test('search matches every word in title or channel', () => {
   assert.ok(matchesQuery(x, 'rust tsoding'));
   assert.ok(!matchesQuery(x, 'rust python'));
   assert.ok(matchesQuery(x, ''));
+});
+
+test('knows subscribed channels by id, and by name only when a clip has no id', () => {
+  const isSubscribed = subscriptionCheck([{ channelId: 'UC1', name: 'Chan' }]);
+  assert.equal(isSubscribed(v('a', 'A', 'Old name', 'UC1')), true);
+  assert.equal(isSubscribed(v('b', 'B', 'Chan')), true);
+  assert.equal(isSubscribed(v('c', 'C', 'Chan', 'UC2')), false);
+  assert.equal(isSubscribed(v('d', 'D')), false);
+  assert.equal(subscriptionCheck([])(v('a', 'A', 'Chan', 'UC1')), undefined);
 });
