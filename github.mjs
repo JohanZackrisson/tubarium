@@ -1,4 +1,5 @@
-// npm run github: releases the current version on GitHub. It comes after npm run release and before npm run publish.
+// npm run github: releases the current version on GitHub. It comes after npm run release.
+// GitHub then uploads the version to Mozilla by itself (.github/workflows/release.yml).
 //
 // The version has to be committed and on main at GitHub, so that the release holds exactly that code.
 import { spawnSync } from 'node:child_process';
@@ -30,7 +31,8 @@ async function github() {
   if (existing) {
     throw new Error(
       `${version} is already on GitHub: ${existing.url}\n` +
-      'Upload it to Mozilla with npm run publish, or start a new version with npm run release.',
+      `GitHub uploads it to Mozilla: https://github.com/${REPO}/actions\n` +
+      'To start a new version, use npm run release.',
     );
   }
   if (run('git', ['status', '--porcelain'])) {
@@ -58,7 +60,9 @@ async function github() {
   }
 
   const input = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await input.question(`\nRelease Tubarium ${version} on GitHub, for everyone to see? [y/N] `);
+  const answer = await input.question(
+    `\nRelease Tubarium ${version} on GitHub, and from there to everyone on Mozilla? [y/N] `,
+  );
   input.close();
   if (!/^y(es)?$/i.test(answer.trim())) {
     console.log('\nNot released.');
@@ -78,7 +82,7 @@ async function github() {
     ]);
     console.log(`
 Done: ${url}
-You can edit the notes there. Next, upload it to Mozilla: npm run publish`);
+You can edit the notes there. GitHub is now uploading it to Mozilla: https://github.com/${REPO}/actions`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

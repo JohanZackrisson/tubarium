@@ -7,7 +7,7 @@
 //
 // It works in a temporary copy, built from the same files as the source zip with the exact tools in
 // package-lock.json. If anything fails, your folder is left as it was. It doesn't commit, push or upload:
-// npm run github (github.mjs) and then npm run publish (publish.mjs) do that, and use this to build.
+// npm run github (github.mjs) releases it, and GitHub then uploads it to Mozilla (.github/workflows/release.yml).
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -123,8 +123,7 @@ Done. The files are in release/${version}/:
 Next:
   1. Save it on GitHub: git commit -am "Tubarium v${version}" && git push
      (git add any new files first; -a only takes files git already knows.)
-  2. Release it on GitHub: npm run github
-  3. Upload it to Mozilla: npm run publish`);
+  2. Release it on GitHub, which then uploads it to Mozilla: npm run github`);
   if (process.platform === 'darwin' && !args.includes('--no-open')) {
     run('open', [target], root);
   }

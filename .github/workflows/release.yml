@@ -1,0 +1,75 @@
+# Runs when a release is published on GitHub: attaches the add-on's files to it, then uploads the add-on to Mozilla.
+# A pre-release does nothing until it's changed to a full release. How to set it up: README, "Publish a new version".
+name: Release
+
+on:
+  release:
+    types: [released]
+
+permissions: {}
+
+env:
+  TAG: ${{ github.event.release.tag_name }}
+
+jobs:
+  build:
+    name: Build and attach the files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check that the tag matches the version
+        run: |
+          version=$(jq -r .version static/manifest.json)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The release's tag is $TAG, but the code in it is version $version, so the tag should be v$version."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Run the checks and build
+        run: node release.mjs "$VERSION" --for-publish
+      - name: Attach the files that the release doesn't have yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd "release/$VERSION"
+          mv "tubarium-$VERSION-upload.zip" "tubarium-$VERSION-unsigned.zip"
+          attached=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for file in "tubarium-$VERSION-unsigned.zip" "tubarium-$VERSION-source.zip"; do
+            if ! grep -Fxq "$file" <<< "$attached"; then
+              gh release upload "$TAG" "$file"
+            fi
+          done
+
+  # On its own, so that it can be run again without the first job, and so that only this job sees Mozilla's keys.
+  mozilla:
+    name: Upload to Mozilla
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - name: Build again, compare with the release, and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+        run: npm run publish -- --yes
