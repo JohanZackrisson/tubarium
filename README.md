@@ -3,6 +3,7 @@
 A clean, personal view of your YouTube watch history.
 
 - **History**: everything you've watched, grouped by day, with search and a Hide Shorts switch.
+  Each clip is marked **Subscribed** or **Not subscribed** (from your synced subscriptions).
 - **Channels**: the channels you subscribe to: channels with new uploads first, then by latest upload. A red **N new** badge shows
   unwatched uploads that appeared since you last opened that channel's page.
   - **Ratings**: click the stars on a channel card or channel page to rate it 1–5; click the same star

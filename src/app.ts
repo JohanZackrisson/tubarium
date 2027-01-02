@@ -15,7 +15,7 @@ import { channelTastes, missedHits, parseViews, pickSeeds, rankRelated, type Upl
 import { markChannelVisited } from './storage.ts';
 import type { HistoryItem } from './parse.ts';
 import { loadAll } from './storage.ts';
-import { channelKey, matchesQuery, summarizeChannels } from './channels.ts';
+import { channelKey, matchesQuery, subscriptionCheck, summarizeChannels } from './channels.ts';
 import { agoToTime, isoDate } from './dates.ts';
 import {
   mergeByDate,
@@ -623,6 +623,7 @@ async function render(): Promise<void> {
     'channelRatings',
     'channelSort',
     'channelOnlyNew',
+    'subscriptions',
   ]);
   if (!mayDraw()) {
     return;
@@ -653,11 +654,15 @@ async function render(): Promise<void> {
   } else if (r.view === 'discover') {
     await renderDiscover(data.videos, data.order, mayDraw);
   } else {
-    renderHistory(data.videos, data.order);
+    renderHistory(data.videos, data.order, (extra.subscriptions as Subscriptions | undefined)?.channels ?? []);
   }
 }
 
-function renderHistory(videos: Record<string, StoredVideo>, order: string[]): void {
+function renderHistory(
+  videos: Record<string, StoredVideo>,
+  order: string[],
+  subs: Subscriptions['channels'],
+): void {
   const q = search.value.trim();
   const list = order
     .map((id) => videos[id])
@@ -679,7 +684,7 @@ function renderHistory(videos: Record<string, StoredVideo>, order: string[]): vo
 
   main.replaceChildren(
     summary,
-    ...datedList(list, !!q, { history: true }),
+    ...datedList(list, !!q, { history: true, isSubscribed: subscriptionCheck(subs) }),
     ...(list.length ? [] : [el('p', { className: 'empty', textContent: 'Nothing matches.' })]),
   );
 }
@@ -688,7 +693,12 @@ function renderHistory(videos: Record<string, StoredVideo>, order: string[]): vo
 function datedList(
   list: StoredVideo[],
   flat: boolean,
-  opts: { showChannel?: boolean; history?: boolean } = {},
+  opts: {
+    showChannel?: boolean;
+    history?: boolean;
+    /** Labels each clip Subscribed or Not subscribed, like on Discover. */
+    isSubscribed?: (v: StoredVideo) => boolean | undefined;
+  } = {},
 ): Node[] {
   const q = flat;
   const ol = el('ol');
@@ -699,7 +709,8 @@ function datedList(
       ol.append(el('h2', { textContent: day }));
       lastDay = day;
     }
-    ol.append(videoRow(v, opts));
+    const { isSubscribed, ...rowOpts } = opts;
+    ol.append(videoRow(v, { ...rowOpts, subscribed: isSubscribed?.(v) }));
   }
   const nodes: Node[] = [ol];
   if (list.length > shown) {
@@ -1734,13 +1745,7 @@ async function renderDiscover(
   onlyNewChannels = !!got.discoverOnlyNewChannels;
   discoverSort = (got.discoverSort as DiscoverSort | undefined) ?? 'date';
   const subs = (got.subscriptions as Subscriptions | undefined)?.channels ?? [];
-  const subIds = new Set(subs.map((c) => c.channelId));
-  const subNames = new Set(subs.map((c) => c.name));
-  // Suggestions don't always carry the channel id, so fall back to the name. Unknown until subscriptions are synced.
-  const isSubscribed = (v: { channelId?: string; channelName?: string }): boolean | undefined =>
-    !subs.length
-      ? undefined
-      : (!!v.channelId && subIds.has(v.channelId)) || (!!v.channelName && subNames.has(v.channelName));
+  const isSubscribed = subscriptionCheck(subs);
   // Clips you marked Not interested don't count as signals for what you like.
   const signals = Object.fromEntries(Object.entries(videos).filter(([id]) => !isNotInterested(id)));
   const liked = (likes?.order ?? []).map((id) => likes!.videos[id]).filter((v) => v && !isNotInterested(v.videoId));

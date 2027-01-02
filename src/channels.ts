@@ -1,4 +1,5 @@
 import type { StoredVideo } from './messages.ts';
+import type { ChannelItem } from './parse.ts';
 
 export interface ChannelSummary {
   key: string; // channel id, or "name:<name>" when YouTube gave no id
@@ -16,6 +17,24 @@ export function channelKey(v: Pick<StoredVideo, 'channelId' | 'channelName'>): s
     return `name:${v.channelName}`;
   }
   return undefined;
+}
+
+/**
+ * Tells whether you subscribe to a clip's channel. Clips don't always carry the channel id, so those are
+ * looked up by name. The answer is undefined for a clip without a channel, and until
+ * subscriptions are synced.
+ */
+export function subscriptionCheck(
+  subs: Pick<ChannelItem, 'channelId' | 'name'>[],
+): (v: Pick<StoredVideo, 'channelId' | 'channelName'>) => boolean | undefined {
+  const ids = new Set(subs.map((c) => c.channelId));
+  const names = new Set(subs.map((c) => c.name));
+  return (v) => {
+    if (!subs.length || !(v.channelId || v.channelName)) {
+      return undefined;
+    }
+    return v.channelId ? ids.has(v.channelId) : !!v.channelName && names.has(v.channelName);
+  };
 }
 
 /** Channels from the history, most-watched first. `order` is most recent first. */
