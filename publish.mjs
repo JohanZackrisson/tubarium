@@ -1,5 +1,7 @@
 // npm run publish: uploads the current version to Mozilla's public add-on site.
 //
+// GitHub runs this by itself after each release (.github/workflows/release.yml), with --yes, which asks nothing.
+//
 // It comes last: npm run release makes the version, and npm run github releases it on GitHub. This stops if GitHub
 // doesn't have the version yet, or if what it builds here isn't the same add-on as the one on GitHub.
 //
@@ -23,6 +25,8 @@ const KEY_PAGE = 'https://addons.mozilla.org/developers/addon/api/key/';
 const HUB = 'https://addons.mozilla.org/developers/addons';
 const ADDON_ID = JSON.parse(readFileSync(join(root, 'static/manifest.json'), 'utf8')).browser_specific_settings.gecko
   .id;
+
+const yes = process.argv.includes('--yes');
 
 // ---------- Questions ----------
 
@@ -96,6 +100,12 @@ async function signIn() {
       throw new Error('Mozilla refused the keys in WEB_EXT_API_KEY and WEB_EXT_API_SECRET.');
     }
     return { keys, versions };
+  }
+  if (yes) {
+    throw new Error(
+      "Mozilla's API keys are missing. On GitHub, save them as the repository secrets WEB_EXT_API_KEY and " +
+      'WEB_EXT_API_SECRET, and run this job again.',
+    );
   }
   const saved = savedKeys();
   if (saved) {
@@ -202,7 +212,7 @@ function requireSameAddon(version) {
 // ---------- Publish ----------
 
 async function publish() {
-  if (process.argv.length > 2) {
+  if (process.argv.slice(2).some((a) => a !== '--yes')) {
     throw new Error('This uploads the current version. To start a new one, use npm run release.');
   }
   const webExt = join(root, 'node_modules/web-ext/bin/web-ext.js');
@@ -220,13 +230,17 @@ async function publish() {
   const built = spawnSync(process.execPath, ['release.mjs', version, '--for-publish'], {
     cwd: root,
     stdio: ['ignore', 'inherit', 'inherit'],
+    // The build runs other people's tools, which have no need for the keys.
+    env: { ...process.env, WEB_EXT_API_KEY: undefined, WEB_EXT_API_SECRET: undefined, GH_TOKEN: undefined },
   });
   if (built.status !== 0) {
     throw new Error('The version could not be built; see above.');
   }
   requireSameAddon(version);
 
-  const answer = await ask(`\nUpload Tubarium ${version} to Mozilla, for everyone to install? [y/N] `);
+  const answer = yes
+    ? 'y'
+    : await ask(`\nUpload Tubarium ${version} to Mozilla, for everyone to install? [y/N] `);
   if (!/^y(es)?$/i.test(answer)) {
     console.log(
       `\nNot uploaded. The files are in release/${version}/, and npm run publish will offer ${version} again.`,

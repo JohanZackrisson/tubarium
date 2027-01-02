@@ -150,20 +150,18 @@ npm run typecheck
 npm run eslint     # finds likely mistakes in the code
 npm run lint       # Mozilla's checker (web-ext lint), on dist/
 npm run release    # 1. starts a new version, and makes its files in release/<version>/
-npm run github     # 2. releases it on GitHub
-npm run publish    # 3. uploads it to Mozilla
+npm run github     # 2. releases it on GitHub, which then uploads it to Mozilla
+npm run publish    # uploads it to Mozilla from here, if GitHub couldn't
 ```
 
 ## Publish a new version
-Always in this order. Each step stops if the one before it isn't done.
-
 1. `npm run release` raises the version and makes its files. Commit that and get it onto `main` on GitHub.
-2. `npm run github` releases it on GitHub.
-3. `npm run publish` uploads it to Tubarium's public page on Mozilla's site, with its source code. Mozilla then reviews it, and Firefox
-   updates everyone who installed it from there.
+2. Release it on GitHub, with `npm run github` or on GitHub's own site.
+3. GitHub does the rest: it runs every check, attaches the files to the release, and uploads the add-on to Tubarium's public page on
+   Mozilla's site, with its source code. Mozilla then reviews it, and Firefox updates everyone who installed it from there.
 
-All three build in a temporary copy and run every check first. If a check fails, nothing in this folder changes. Steps 2 and 3 ask you to
-confirm, and need GitHub's `gh` command, signed in.
+The commands build in a temporary copy and run every check first. If a check fails, nothing in this folder changes. `npm run github`
+asks you to confirm, and needs GitHub's `gh` command, signed in.
 
 **1. Release.** `npm run release` goes from 0.15.2 to 0.15.3, `npm run release minor` to 0.16.0, `npm run release major` to 1.0.0, and
 `npm run release 0.17.0` to exactly that. Skip this step if a pull
@@ -173,13 +171,17 @@ request already raised the version. It opens `release/<version>/`, which has:
 - `tubarium-icon-32.png`, `-64.png` and `-128.png`: the icon, for the add-on's page.
 
 **2. GitHub.** `npm run github` stops if anything isn't committed, or if your folder isn't level with `main` on GitHub. The notes say how to
-install the add-on and list the merged pull requests; you can edit them on GitHub afterwards.
+install the add-on and list the merged pull requests; you can edit them on GitHub afterwards. If you make the release on GitHub's site
+instead, the tag has to be `v` and the version, such as `v0.17.0`. A draft or a pre-release isn't uploaded until you turn it into a full
+release.
 
-**3. Mozilla.** `npm run publish` stops if the version isn't released on GitHub, or if the add-on it builds differs from the one there.
-- **Keys:** the first time, it asks for your two API keys from https://addons.mozilla.org/developers/addon/api/key/ and saves them in the
-  Mac's Keychain, as "Tubarium: addons.mozilla.org". If Mozilla stops accepting them, it asks again. Never put them in a file here: this
-  repository is public, and anyone with the keys can publish as you. On other systems, set `WEB_EXT_API_KEY` (the JWT issuer) and
-  `WEB_EXT_API_SECRET`.
+**3. Mozilla.** Follow it under [Actions](https://github.com/JohanZackrisson/tubarium/actions). It's in
+[`.github/workflows/release.yml`](.github/workflows/release.yml), and stops if the add-on it builds differs from the one on the release.
+- **Keys, once:** save your two API keys from https://addons.mozilla.org/developers/addon/api/key/ as
+  [repository secrets](https://github.com/JohanZackrisson/tubarium/settings/secrets/actions): `WEB_EXT_API_KEY` (the JWT issuer) and
+  `WEB_EXT_API_SECRET`. Never put them in a file here: this repository is public, and anyone with the keys can publish as you.
+- **If it fails:** open the run and choose **Re-run failed jobs**, or run `npm run publish` on your computer. That makes the same checks,
+  asks you to confirm, and keeps the keys in the Mac's Keychain, as "Tubarium: addons.mozilla.org".
 - Mozilla takes each version number once.
 
 ## Build the exact files Mozilla receives
