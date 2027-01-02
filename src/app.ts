@@ -696,7 +696,7 @@ function datedList(
   opts: {
     showChannel?: boolean;
     history?: boolean;
-    /** Labels the clips from channels you subscribe to. The others get no label, to keep the list calm. */
+    /** Labels each clip Subscribed or Not subscribed, like on Discover. */
     isSubscribed?: (v: StoredVideo) => boolean | undefined;
   } = {},
 ): Node[] {
@@ -710,7 +710,7 @@ function datedList(
       lastDay = day;
     }
     const { isSubscribed, ...rowOpts } = opts;
-    ol.append(videoRow(v, { ...rowOpts, subscribed: isSubscribed?.(v) || undefined }));
+    ol.append(videoRow(v, { ...rowOpts, subscribed: isSubscribed?.(v) }));
   }
   const nodes: Node[] = [ol];
   if (list.length > shown) {

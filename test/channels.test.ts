@@ -29,6 +29,6 @@ test('knows subscribed channels by id, and by name only when a clip has no id', 
   assert.equal(isSubscribed(v('a', 'A', 'Old name', 'UC1')), true);
   assert.equal(isSubscribed(v('b', 'B', 'Chan')), true);
   assert.equal(isSubscribed(v('c', 'C', 'Chan', 'UC2')), false);
-  assert.equal(isSubscribed(v('d', 'D')), false);
+  assert.equal(isSubscribed(v('d', 'D')), undefined);
   assert.equal(subscriptionCheck([])(v('a', 'A', 'Chan', 'UC1')), undefined);
 });

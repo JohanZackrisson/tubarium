@@ -21,7 +21,8 @@ export function channelKey(v: Pick<StoredVideo, 'channelId' | 'channelName'>): s
 
 /**
  * Tells whether you subscribe to a clip's channel. Clips don't always carry the channel id, so those are
- * looked up by name. The answer is undefined until subscriptions are synced.
+ * looked up by name. The answer is undefined for a clip without a channel, and until
+ * subscriptions are synced.
  */
 export function subscriptionCheck(
   subs: Pick<ChannelItem, 'channelId' | 'name'>[],
@@ -29,7 +30,7 @@ export function subscriptionCheck(
   const ids = new Set(subs.map((c) => c.channelId));
   const names = new Set(subs.map((c) => c.name));
   return (v) => {
-    if (!subs.length) {
+    if (!subs.length || !(v.channelId || v.channelName)) {
       return undefined;
     }
     return v.channelId ? ids.has(v.channelId) : !!v.channelName && names.has(v.channelName);
